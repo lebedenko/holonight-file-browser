@@ -49,9 +49,10 @@ std::optional<Result> lookup(QFile& file, const QString& path, const QString& re
 void storeRaster(QFile& file, const QString& path, const QString& revision, Tier tier, QSize required,
                  const QImage& image, const std::atomic_bool& cancelled, const StageCallback& stage,
                  const QByteArray& nativePath);
-Result renderSvg(QFile& file, const QString& path, const QString& revision, const QByteArray& bytes, QSize bound,
-                 std::optional<Tier> tier, const std::atomic_bool& cancelled, const StageCallback& stage = {},
-                 const QByteArray& nativePath = {});
+void storeSvg(QFile& file, const QString& path, const QString& revision, Tier tier, const QImage& image,
+              const std::atomic_bool& cancelled, const StageCallback& stage, const QByteArray& nativePath,
+              const std::function<bool()>& stillCurrent);
+
 Result lookupOrDecode(QFile& file, const QString& path, const QString& revision, Tier tier, QSize required,
                       const std::atomic_bool& cancelled, const StageCallback& stage = {},
                       const QByteArray& nativePath = {},

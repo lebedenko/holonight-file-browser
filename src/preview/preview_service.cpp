@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <holonight_images/svg.h>
+#include <limits>
 #include <list>
 #include <mutex>
 #include <sys/stat.h>
@@ -348,12 +349,57 @@ PreviewResult decodeSvg(QFile& file, const QString& path, const QByteArray& nati
   result.image_kind = ThumbnailService::ImageKind::Svg;
   result.mime_type = QStringLiteral("image/svg+xml");
   result.gate_mime = result.mime_type;
-  const auto source = HolonightImages::loadSvg(file, kPreviewSvgInputBytes, *cancel);
-  result.raster_outcome = source.outcome;
-  if (source.outcome != HolonightImages::Outcome::Success) {
+  const auto stillCurrent = [&] {
+    struct stat current{};
+    return !cancel->load() && unchangedSource(file, identity) && ::stat(nativePath.constData(), &current) == 0 &&
+           S_ISREG(current.st_mode) && sourceIdentity(current) == identity;
+  };
+  const auto cacheIdentity = identity + QStringLiteral(":svg-self-contained-static-v1");
+  QImage cachedImage;
+  std::optional<ThumbnailService::Result> diskHit;
+  std::optional<ThumbnailService::Tier> tier;
+  const auto coordinate = [&](const HolonightImages::SvgInspection& inspection) -> std::optional<QSize> {
+    if (!stillCurrent()) {
+      return std::nullopt;
+    }
+    const auto needed = ThumbnailService::requiredSize(inspection.facts.documentSize, requestedSize, result.image_kind);
+    tier = ThumbnailService::tierForSize(needed);
+    cachedImage = cache.lookup(cacheIdentity, needed);
+    if (cachedImage.isNull() && tier) {
+      diskHit = ThumbnailService::lookup(file, path, identity, *tier, needed, *cancel, stage, result.image_kind,
+                                         nativePath, options);
+    }
+    if (!cachedImage.isNull() || diskHit || !stillCurrent()) {
+      return std::nullopt;
+    }
+    if (beforeFullDecode) {
+      beforeFullDecode();
+    }
+    if (stage) {
+      stage(ThumbnailService::Stage::OriginalDecode);
+    }
+    if (!stillCurrent()) {
+      return std::nullopt;
+    }
+    const int extent = tier ? static_cast<int>(*tier) : 0;
+    return tier ? QSize(extent, extent) : requestedSize;
+  };
+  const auto reply =
+      HolonightImages::IsolatedClient(options.directory)
+          .svgSourceTransaction(file, kPreviewSvgInputBytes, kPreviewImageLimits.decodedBytes, *cancel, coordinate);
+
+  using HolonightImages::RuntimeStatus;
+  result.runtime = reply.runtime;
+  result.diagnostic = reply.diagnostic;
+  if (diskHit && (reply.runtime == RuntimeStatus::Success || (diskHit->runtime == RuntimeStatus::CleanupFailure &&
+                                                              reply.runtime != RuntimeStatus::CleanupFailure))) {
+    result.runtime = diskHit->runtime;
+    result.diagnostic = diskHit->diagnostic;
+  }
+  if (result.runtime != RuntimeStatus::Success || !reply.result) {
     return result;
   }
-  const auto inspection = HolonightImages::inspectSvg(source.bytes, *cancel);
+  const auto& inspection = reply.result->inspection;
   result.raster_outcome = inspection.outcome;
   if (inspection.outcome == HolonightImages::Outcome::Unsupported) {
     result.raster_outcome.reset();
@@ -364,44 +410,29 @@ PreviewResult decodeSvg(QFile& file, const QString& path, const QByteArray& nati
     };
     return result;
   }
-  if (inspection.outcome != HolonightImages::Outcome::Success || cancel->load()) {
+  if (inspection.facts.documentSize.isEmpty()) {
+    return result;
+  }
+  const auto& rendered = reply.result->image;
+  if (!rendered.isNull() && stage) {
+    stage(ThumbnailService::Stage::OriginalDecoded);
+  }
+  if (!stillCurrent()) {
+    result.raster_outcome = cancel->load() ? HolonightImages::Outcome::Cancelled : HolonightImages::Outcome::IoFailure;
     return result;
   }
   result.document_size = inspection.facts.documentSize;
-  result.source_pixel_size = result.document_size.toSize().expandedTo(QSize(1, 1));
-  const auto needed = ThumbnailService::requiredSize(result.document_size, requestedSize, result.image_kind);
-  const auto tier = ThumbnailService::tierForSize(needed);
-  // Resource validation precedes both memory and disk lookup, on every request.
-  const auto cacheIdentity = identity + QStringLiteral(":svg-self-contained-static-v1");
-  result.image = cache.lookup(cacheIdentity, needed);
-  if (result.image.isNull() && tier) {
-    const auto cached = ThumbnailService::lookup(file, path, identity, *tier, needed, *cancel, stage, result.image_kind,
-                                                 nativePath, options);
-    if (cached) {
-      result.image = cached->image;
-      result.raster_outcome = cached->outcome;
-      result.runtime = cached->runtime;
-      result.diagnostic = cached->diagnostic;
-      if (result.runtime != HolonightImages::RuntimeStatus::Success) {
-        return result;
-      }
-    }
+  constexpr qreal maxExtent = std::numeric_limits<int>::max();
+  result.source_pixel_size = result.document_size.boundedTo({maxExtent, maxExtent}).toSize().expandedTo({1, 1});
+  if (!rendered.isNull() && tier) {
+    ThumbnailService::storeSvg(file, path, identity, *tier, rendered, *cancel, stage, nativePath, stillCurrent);
   }
-  if (cancel->load() || result.raster_outcome == HolonightImages::Outcome::Cancelled) {
+  if (!stillCurrent()) {
+    result.raster_outcome = cancel->load() ? HolonightImages::Outcome::Cancelled : HolonightImages::Outcome::IoFailure;
     return result;
   }
-  if (result.image.isNull()) {
-    if (beforeFullDecode) {
-      beforeFullDecode();
-    }
-    auto rendered = ThumbnailService::renderSvg(file, path, identity, source.bytes, requestedSize, tier, *cancel, stage,
-                                                nativePath);
-    result.image = std::move(rendered.image);
-    result.raster_outcome = rendered.outcome;
-  }
-  if (!cancel->load() && !result.image.isNull()) {
-    cache.insert(cacheIdentity, result.image);
-  }
+  result.image = diskHit ? diskHit->image : cachedImage.isNull() ? rendered : cachedImage;
+  cache.insert(cacheIdentity, result.image);
   return result;
 }
 

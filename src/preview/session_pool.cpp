@@ -83,7 +83,7 @@ class PreviewSessionPool::State {
       return true;
     }
     const auto lease = owner ? owner->acquire() : GenerationLease{};
-    return lease && lease.supportsSessions();
+    return static_cast<bool>(lease);
   }
   [[nodiscard]] qint64 now() const { return operations.now ? operations.now() : clock.elapsed(); }
   SessionLifecycleResult close(size_t index) {

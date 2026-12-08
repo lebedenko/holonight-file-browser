@@ -132,36 +132,17 @@ void storeRaster(QFile& file, const QString& path, const QString& revision, Tier
                              cancelled, cacheStage(stage));
 }
 
-Result renderSvg(QFile& file, const QString& path, const QString& revision, const QByteArray& bytes, QSize bound,
-                 std::optional<Tier> tier, const std::atomic_bool& cancelled, const StageCallback& stage,
-                 const QByteArray& nativePath) {
-  if (cancelled.load()) {
-    return {{}, Outcome::Cancelled};
-  }
-  if (tier) {
-    bound = QSize(static_cast<int>(*tier), static_cast<int>(*tier));
-  }
-  if (stage) {
-    stage(Stage::OriginalDecode);
-  }
-  auto decoded = HolonightImages::rasterizeSvg(bytes, {.bound = bound, .outputBytes = kPreviewImageLimits.decodedBytes},
-                                               cancelled);
-  if (cancelled.load()) {
-    return {{}, Outcome::Cancelled};
-  }
-  if (stage) {
-    stage(Stage::OriginalDecoded);
-  }
-  if (cancelled.load()) {
-    return {{}, Outcome::Cancelled};
-  }
-  if (decoded.inspection.outcome == Outcome::Success && tier) {
-    HolonightThumbnails::store(
-        cacheRequest(file, path, revision, decoded.image.size(), ImageKind::Svg, *tier, nativePath), decoded.image,
-        cancelled, cacheStage(stage));
-  }
-  return cancelled.load() ? Result{{}, Outcome::Cancelled}
-                          : Result{std::move(decoded.image), decoded.inspection.outcome};
+void storeSvg(QFile& file, const QString& path, const QString& revision, Tier tier, const QImage& image,
+              const std::atomic_bool& cancelled, const StageCallback& stage, const QByteArray& nativePath,
+              const std::function<bool()>& stillCurrent) {
+  std::atomic_bool abort{cancelled.load()};
+  HolonightThumbnails::store(cacheRequest(file, path, revision, image.size(), ImageKind::Svg, tier, nativePath), image,
+                             abort, [&](HolonightThumbnails::Stage current) {
+                               if (stage && current == HolonightThumbnails::Stage::BeforeCommit) {
+                                 stage(Stage::BeforeCommit);
+                               }
+                               abort.store(cancelled.load() || !stillCurrent());
+                             });
 }
 
 Result lookupOrDecode(QFile& file, const QString& path, const QString& revision, Tier tier, QSize required,
