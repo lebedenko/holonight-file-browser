@@ -14,10 +14,10 @@
 #include <HolonightFileBrowser/preview/thumbnail_size.h>
 #include <cerrno>
 #include <fcntl.h>
-#include <mutex>
 #include <holonight_images/image.h>
 #include <holonight_images/svg.h>
 #include <holonight_thumbnails/isolated.h>
+#include <mutex>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -117,11 +117,12 @@ ThumbnailResult decodeLinkedSvg(QFile& file, const QByteArray& path, QSize pixel
 class GridRuntimeSelection {
  public:
   explicit GridRuntimeSelection(QString directory)
-      : directory_(std::move(directory)), selector_(QFile::encodeName(directory_ + "/current")),
+      : directory_(std::move(directory)),
+        selector_(QFile::encodeName(directory_ + "/current")),
         generations_(QFile::encodeName(directory_ + "/generations")) {}
 
   std::optional<HolonightImages::IsolatedClient> client(QString& diagnostic) {
-    const std::lock_guard lock(mutex_);
+    const std::scoped_lock lock(mutex_);
     struct stat identity{};
     const bool exists = ::lstat(selector_.constData(), &identity) == 0;
     if (!owner_) {
@@ -145,8 +146,8 @@ class GridRuntimeSelection {
 
  private:
   static bool sameSelector(const struct stat& left, const struct stat& right) {
-    return left.st_dev == right.st_dev && left.st_ino == right.st_ino &&
-           left.st_ctim.tv_sec == right.st_ctim.tv_sec && left.st_ctim.tv_nsec == right.st_ctim.tv_nsec;
+    return left.st_dev == right.st_dev && left.st_ino == right.st_ino && left.st_ctim.tv_sec == right.st_ctim.tv_sec &&
+           left.st_ctim.tv_nsec == right.st_ctim.tv_nsec;
   }
 
   QString directory_;
@@ -158,6 +159,8 @@ class GridRuntimeSelection {
   bool exists_ = false;
 };
 
+// Keep cache lookup, source checks, decode, and atomic publication in transaction order.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 ThumbnailResult decodeSvg(QFile& file, const QByteArray& path, const struct stat& metadata, int boxPixels,
                           const QString& expectedRevision, const std::atomic_bool& cancelled,
                           const HolonightImages::IsolatedClient& client) {
@@ -235,6 +238,47 @@ ThumbnailResult decodeSvg(QFile& file, const QByteArray& path, const struct stat
   }
   return sourceUnchanged() ? result : changed();
 }
+
+ThumbnailResult decodeRaster(QFile& file, const QByteArray& path, const struct stat& metadata, int boxPixels,
+                             const std::atomic_bool& cancelled, const QString& runtimeDirectory) {
+  const HolonightImages::IsolatedClient client(runtimeDirectory);
+  const auto inspected =
+      client.inspect(file, kRasterLimits, cancelled, HolonightImages::OrientationPolicy::Apply, false);
+  if (inspected.runtime != HolonightImages::RuntimeStatus::Success) {
+    return runtimeFailure(inspected.runtime, inspected.diagnostic);
+  }
+  const auto& inspection = *inspected.result;
+  if (inspection.outcome != HolonightImages::Outcome::Success) {
+    return failure(outcomeError(inspection.outcome));
+  }
+  const QSize pixelBox(boxPixels, boxPixels);
+  const auto required = inspection.orientedSize.width() <= boxPixels && inspection.orientedSize.height() <= boxPixels
+                            ? inspection.orientedSize
+                            : inspection.orientedSize.scaled(pixelBox, Qt::KeepAspectRatio);
+  const auto cache = cacheRequest(path, metadata, required, HolonightThumbnails::Kind::Raster);
+  if (useDiskCache(boxPixels)) {
+    auto hit = HolonightThumbnails::lookupIsolated(cache, client, cancelled);
+    if (hit.runtime != HolonightImages::RuntimeStatus::Success) {
+      return runtimeFailure(hit.runtime, hit.diagnostic);
+    }
+    if (hit.image) {
+      return finish(std::move(*hit.image), inspection.orientedSize);
+    }
+  }
+  auto reply = client.decode(file, {.limits = kRasterLimits, .bound = {boxPixels, boxPixels}}, cancelled);
+  if (reply.runtime != HolonightImages::RuntimeStatus::Success) {
+    return runtimeFailure(reply.runtime, reply.diagnostic);
+  }
+  auto& decoded = *reply.result;
+  if (decoded.outcome != HolonightImages::Outcome::Success || decoded.image.isNull()) {
+    return failure(outcomeError(decoded.outcome));
+  }
+  auto result = finish(std::move(decoded.image), decoded.inspection.orientedSize);
+  if (!result.image.isNull() && useDiskCache(boxPixels) && !cancelled.load() && sourceMatches(path, metadata)) {
+    HolonightThumbnails::store(cache, result.image, cancelled);
+  }
+  return result;
+}
 }  // namespace
 
 ThumbnailResult decodeThumbnail(const ThumbnailRequest& request, const std::atomic_bool& cancelled) {
@@ -273,54 +317,15 @@ ThumbnailResult decodeThumbnailWithRuntime(const ThumbnailRequest& request, cons
       selection.start();
     }
     QString diagnostic;
-    const auto client = svgRuntime ? svgRuntime->client(diagnostic)
-                                   : std::optional{HolonightImages::IsolatedClient(options.directory)};
+    const auto client = svgRuntime != nullptr ? svgRuntime->client(diagnostic)
+                                              : std::optional{HolonightImages::IsolatedClient(options.directory)};
     qCDebug(svgPhases) << "grid-runtime-selection-ns" << selection.nsecsElapsed();
     if (!client) {
       return runtimeFailure(HolonightImages::RuntimeStatus::Unavailable, diagnostic);
     }
     return decodeSvg(file, path, metadata, request.box_pixels, request.svg_revision, cancelled, *client);
   }
-  const HolonightImages::IsolatedClient client(options.directory);
-  const auto inspected =
-      client.inspect(file, kRasterLimits, cancelled, HolonightImages::OrientationPolicy::Apply, false);
-  if (inspected.runtime != HolonightImages::RuntimeStatus::Success) {
-    return runtimeFailure(inspected.runtime, inspected.diagnostic);
-  }
-  const auto& inspection = *inspected.result;
-  if (inspection.outcome != HolonightImages::Outcome::Success) {
-    return failure(outcomeError(inspection.outcome));
-  }
-  const QSize pixelBox(request.box_pixels, request.box_pixels);
-  const auto required =
-      inspection.orientedSize.width() <= request.box_pixels && inspection.orientedSize.height() <= request.box_pixels
-          ? inspection.orientedSize
-          : inspection.orientedSize.scaled(pixelBox, Qt::KeepAspectRatio);
-  const auto cache = cacheRequest(path, metadata, required, HolonightThumbnails::Kind::Raster);
-  if (useDiskCache(request.box_pixels)) {
-    auto hit = HolonightThumbnails::lookupIsolated(cache, client, cancelled);
-    if (hit.runtime != HolonightImages::RuntimeStatus::Success) {
-      return runtimeFailure(hit.runtime, hit.diagnostic);
-    }
-    if (hit.image) {
-      return finish(std::move(*hit.image), inspection.orientedSize);
-    }
-  }
-  auto reply =
-      client.decode(file, {.limits = kRasterLimits, .bound = {request.box_pixels, request.box_pixels}}, cancelled);
-  if (reply.runtime != HolonightImages::RuntimeStatus::Success) {
-    return runtimeFailure(reply.runtime, reply.diagnostic);
-  }
-  auto& decoded = *reply.result;
-  if (decoded.outcome != HolonightImages::Outcome::Success || decoded.image.isNull()) {
-    return failure(outcomeError(decoded.outcome));
-  }
-  auto result = finish(std::move(decoded.image), decoded.inspection.orientedSize);
-  if (!result.image.isNull() && useDiskCache(request.box_pixels) && !cancelled.load() &&
-      sourceMatches(path, metadata)) {
-    HolonightThumbnails::store(cache, result.image, cancelled);
-  }
-  return result;
+  return decodeRaster(file, path, metadata, request.box_pixels, cancelled, options.directory);
 }
 
 }  // namespace
@@ -334,7 +339,7 @@ std::function<ThumbnailResult(const ThumbnailRequest&, const std::atomic_bool&)>
     HolonightFileBrowser::ImageRuntimeOptions options) {
   auto svgRuntime = std::make_shared<GridRuntimeSelection>(options.directory);
   return [options = std::move(options), svgRuntime = std::move(svgRuntime)](const ThumbnailRequest& request,
-                                                                          const std::atomic_bool& cancelled) {
+                                                                            const std::atomic_bool& cancelled) {
     return decodeThumbnailWithRuntime(request, cancelled, options, svgRuntime.get());
   };
 }

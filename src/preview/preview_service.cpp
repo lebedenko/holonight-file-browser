@@ -339,6 +339,8 @@ PreviewResult decodeImage(QFile& file, const QString& path, const QByteArray& na
   return result;
 }
 
+// Keep cache selection, decode, and cancellation checkpoints in request order.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity)
 PreviewResult decodeSvg(QFile& file, const QString& path, const QByteArray& nativePath, const QString& identity,
                         PreviewResult result, const std::shared_ptr<std::atomic_bool>& cancel, QSize requestedSize,
                         PreviewWorkerCache& cache, const std::function<void()>& beforeFullDecode,
@@ -431,7 +433,11 @@ PreviewResult decodeSvg(QFile& file, const QString& path, const QByteArray& nati
     result.raster_outcome = cancel->load() ? HolonightImages::Outcome::Cancelled : HolonightImages::Outcome::IoFailure;
     return result;
   }
-  result.image = diskHit ? diskHit->image : cachedImage.isNull() ? rendered : cachedImage;
+  if (diskHit) {
+    result.image = diskHit->image;
+  } else {
+    result.image = cachedImage.isNull() ? rendered : cachedImage;
+  }
   cache.insert(cacheIdentity, result.image);
   return result;
 }

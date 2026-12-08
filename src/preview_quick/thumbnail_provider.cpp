@@ -58,9 +58,11 @@ ThumbnailSource sourceFacts(const QByteArray& path) {
   }
   const qint64 milliseconds =
       (static_cast<qint64>(metadata.st_mtim.tv_sec) * 1000) + (metadata.st_mtim.tv_nsec / 1000000);
-  return {.size = metadata.st_size,
-          .modified = QDateTime::fromMSecsSinceEpoch(milliseconds),
-          .svg_revision = svg ? svgThumbnailRevision(metadata) : QString{}};
+  return {
+      .size = metadata.st_size,
+      .modified = QDateTime::fromMSecsSinceEpoch(milliseconds),
+      .svg_revision = svg ? svgThumbnailRevision(metadata) : QString{},
+  };
 }
 
 struct RequestState {
@@ -143,7 +145,9 @@ class ThumbnailResponse : public QQuickImageResponse {
 
  private:
   void start();
-  bool svgSourceChanged() const { return isSvgThumbnail(key_.native_path) && sourceFacts(key_.native_path) != source_; }
+  [[nodiscard]] bool svgSourceChanged() const {
+    return isSvgThumbnail(key_.native_path) && sourceFacts(key_.native_path) != source_;
+  }
   void finishLater() {
     QMetaObject::invokeMethod(
         this,
@@ -217,10 +221,12 @@ void ThumbnailResponse::cancel() {
 
 void ThumbnailResponse::start() {
   auto* task = new ThumbnailTask(owner_,
-                                 {.path = key_.path,
-                                  .box_pixels = key_.box_pixels,
-                                  .native_path = key_.native_path,
-                                  .svg_revision = source_.svg_revision},
+                                 {
+                                     .path = key_.path,
+                                     .box_pixels = key_.box_pixels,
+                                     .native_path = key_.native_path,
+                                     .svg_revision = source_.svg_revision,
+                                 },
                                  state_);
   // Queued, so the result is handled on this response's thread; the connection ends with the response.
   connect(
