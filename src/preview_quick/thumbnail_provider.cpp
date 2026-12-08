@@ -1,3 +1,5 @@
+#include "../preview/svg_thumbnail_revision.h"
+
 #include <QFile>
 #include <QMutexLocker>
 #include <QQuickTextureFactory>
@@ -49,13 +51,16 @@ QSize logicalSizeOf(const QImage& image) {
 }
 
 ThumbnailSource sourceFacts(const QByteArray& path) {
+  const bool svg = isSvgThumbnail(path);
   struct stat metadata{};
   if (::stat(path.constData(), &metadata) != 0 || !S_ISREG(metadata.st_mode)) {
-    return {};
+    return {.modified = {}, .svg_revision = svg ? QStringLiteral("unavailable") : QString{}};
   }
   const qint64 milliseconds =
       (static_cast<qint64>(metadata.st_mtim.tv_sec) * 1000) + (metadata.st_mtim.tv_nsec / 1000000);
-  return {.size = metadata.st_size, .modified = QDateTime::fromMSecsSinceEpoch(milliseconds)};
+  return {.size = metadata.st_size,
+          .modified = QDateTime::fromMSecsSinceEpoch(milliseconds),
+          .svg_revision = svg ? svgThumbnailRevision(metadata) : QString{}};
 }
 
 struct RequestState {
@@ -102,12 +107,12 @@ class ThumbnailResponse : public QQuickImageResponse {
         .generation = parsed.generation,
         .native_path = parsed.path,
     };
-    if (auto hit = owner_.cachedImage(key_)) {
+    source_ = sourceFacts(key_.native_path);
+    if (auto hit = owner_.cachedImage(key_, source_)) {
       image_ = std::move(*hit);
       finishLater();
       return;
     }
-    source_ = sourceFacts(key_.native_path);
     start();
   }
 
@@ -123,7 +128,9 @@ class ThumbnailResponse : public QQuickImageResponse {
     if (state_->cancelled.load()) {
       return;
     }
-    if (result.image.isNull()) {
+    if (svgSourceChanged()) {
+      error_ = QStringLiteral("The image changed while it was being read.");
+    } else if (result.image.isNull()) {
       error_ = result.error.isEmpty() ? QStringLiteral("The image could not be decoded.") : result.error;
     } else {
       image_ = tagged(std::move(result.image), result.source_size);
@@ -136,8 +143,18 @@ class ThumbnailResponse : public QQuickImageResponse {
 
  private:
   void start();
+  bool svgSourceChanged() const { return isSvgThumbnail(key_.native_path) && sourceFacts(key_.native_path) != source_; }
   void finishLater() {
-    QMetaObject::invokeMethod(this, [this] { emitFinished(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(
+        this,
+        [this] {
+          if (!image_.isNull() && svgSourceChanged()) {
+            image_ = {};
+            error_ = QStringLiteral("The image changed while it was being read.");
+          }
+          emitFinished();
+        },
+        Qt::QueuedConnection);
   }
   void emitFinished() {
     if (!finished_) {
@@ -199,8 +216,12 @@ void ThumbnailResponse::cancel() {
 }
 
 void ThumbnailResponse::start() {
-  auto* task = new ThumbnailTask(
-      owner_, {.path = key_.path, .box_pixels = key_.box_pixels, .native_path = key_.native_path}, state_);
+  auto* task = new ThumbnailTask(owner_,
+                                 {.path = key_.path,
+                                  .box_pixels = key_.box_pixels,
+                                  .native_path = key_.native_path,
+                                  .svg_revision = source_.svg_revision},
+                                 state_);
   // Queued, so the result is handled on this response's thread; the connection ends with the response.
   connect(
       task, &ThumbnailTask::decoded, this, [this](ThumbnailResult result) { complete(std::move(result)); },
@@ -212,29 +233,21 @@ void ThumbnailResponse::start() {
 ThumbnailProvider::ThumbnailProvider(Decoder decoder, int threadCount, qsizetype cacheEntries)
     : decoder_(std::move(decoder)), cache_(cacheEntries) {
   if (!decoder_) {
-    decoder_ = [options = HolonightFileBrowser::defaultImageRuntimeOptions()](const ThumbnailRequest& request,
-                                                                              const std::atomic_bool& cancelled) {
-      return decodeThumbnail(request, cancelled, options);
-    };
+    decoder_ = makeGridThumbnailDecoder(HolonightFileBrowser::defaultImageRuntimeOptions());
   }
   pool_.setMaxThreadCount(threadCount);
 }
 
 ThumbnailProvider::ThumbnailProvider(HolonightFileBrowser::ImageRuntimeOptions options, int threadCount,
                                      qsizetype cacheEntries)
-    : ThumbnailProvider(
-          [options = std::move(options)](const ThumbnailRequest& request, const std::atomic_bool& cancelled) {
-            return decodeThumbnail(request, cancelled, options);
-          },
-          threadCount, cacheEntries) {}
+    : ThumbnailProvider(makeGridThumbnailDecoder(std::move(options)), threadCount, cacheEntries) {}
 
 ThumbnailProvider::~ThumbnailProvider() {
   pool_.clear();
   pool_.waitForDone();
 }
 
-std::optional<QImage> ThumbnailProvider::cachedImage(const ThumbnailKey& key) {
-  const auto source = sourceFacts(key.native_path);
+std::optional<QImage> ThumbnailProvider::cachedImage(const ThumbnailKey& key, const ThumbnailSource& source) {
   const QMutexLocker lock(&cacheMutex_);
   return cache_.find(key, source);
 }

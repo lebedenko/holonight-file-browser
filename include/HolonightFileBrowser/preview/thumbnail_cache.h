@@ -12,6 +12,7 @@
 struct ThumbnailSource {
   qint64 size = -1;
   QDateTime modified;
+  QString svg_revision = {};
   bool operator==(const ThumbnailSource&) const = default;
 };
 

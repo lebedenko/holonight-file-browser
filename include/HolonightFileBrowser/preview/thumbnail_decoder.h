@@ -6,11 +6,13 @@
 
 #include <HolonightFileBrowser/preview/runtime_options.h>
 #include <atomic>
+#include <functional>
 
 struct ThumbnailRequest {
   QString path;
   int box_pixels = 0;
   QByteArray native_path = {};
+  QString svg_revision = {};  // Source identity captured when the grid requested this decode.
 };
 
 // image.isNull() means the decode failed and error says why. source_size is the size the picture would
@@ -31,3 +33,7 @@ ThumbnailResult decodeThumbnail(const ThumbnailRequest& request, const std::atom
 
 ThumbnailResult decodeThumbnail(const ThumbnailRequest& request, const std::atomic_bool& cancelled,
                                 const HolonightFileBrowser::ImageRuntimeOptions& options);
+
+// Each grid shares protected runtime selection across its SVG decode requests.
+std::function<ThumbnailResult(const ThumbnailRequest&, const std::atomic_bool&)> makeGridThumbnailDecoder(
+    HolonightFileBrowser::ImageRuntimeOptions options);

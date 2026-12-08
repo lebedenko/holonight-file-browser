@@ -47,7 +47,7 @@ class ThumbnailProvider : public QQuickAsyncImageProvider {
   friend class ThumbnailResponse;
   friend class ThumbnailTask;
 
-  std::optional<QImage> cachedImage(const ThumbnailKey& key);
+  std::optional<QImage> cachedImage(const ThumbnailKey& key, const ThumbnailSource& source);
   void storeImage(const ThumbnailKey& key, const QImage& image, const ThumbnailSource& source);
 
   Decoder decoder_;
