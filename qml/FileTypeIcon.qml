@@ -9,6 +9,7 @@ Item {
     property string iconName
     property bool isDirectory: false
     property real extent: 32
+    property bool preferLogicalSize: false
     property var failureCache: null
     property string folderFallback: "qrc:/qt/qml/Holonight/Controls/assets/folder.svg"
     property string fileFallback: "qrc:/qt/qml/Holonight/Controls/assets/generic-file.svg"
@@ -31,7 +32,7 @@ Item {
         objectName: "themeFileIcon"
         anchors.centerIn: parent
         size: iconCell.extent
-        source: iconCell.skipRequest ? "" : "image://icon/" + iconCell.iconName + "?revision=" + HnAppearance.revision
+        source: iconCell.skipRequest ? "" : "image://icon/" + iconCell.iconName + "?revision=" + HnAppearance.revision + (iconCell.preferLogicalSize ? "&logicalSize=" + themeIcon.size : "")
         rendering: HnIcon.Original
         visible: !iconCell.showFallback
         onHasErrorChanged: if (hasError) {

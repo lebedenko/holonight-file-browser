@@ -35,7 +35,8 @@ QPixmap IconImageProvider::requestPixmap(const QString& chain, QSize* size, cons
   // ratio, and re-requests when that ratio changes (REQ-F-019), so requestedSize is physical pixels.
   const QSize extent =
       requestedSize.isValid() && !requestedSize.isEmpty() ? requestedSize : QSize(kDefaultExtent, kDefaultExtent);
-  const auto sizeSuffix = QStringLiteral("@%1x%2").arg(extent.width()).arg(extent.height());
+  const int logicalExtent = qMax(0, query.queryItemValue(QStringLiteral("logicalSize")).toInt());
+  const auto sizeSuffix = QStringLiteral("@%1x%2/%3").arg(extent.width()).arg(extent.height()).arg(logicalExtent);
   for (const auto& name : candidates.split(IconNameResolver::kChainSeparator, Qt::SkipEmptyParts)) {
     const auto key = name + sizeSuffix;
     QPixmap pixmap;
@@ -45,7 +46,7 @@ QPixmap IconImageProvider::requestPixmap(const QString& chain, QSize* size, cons
       ++theme_lookup_count_for_test_;
       // Use the shared semantic engine even for colorful SVGs. QIcon's generic SVG
       // loader does not resolve HoloNight's accent roles. Retain Qt's unthemed fallback.
-      QIcon icon(new Holonight::HnIconEngine(name));
+      QIcon icon(new Holonight::HnIconEngine(name, logicalExtent));
       if (icon.isNull()) {
         icon = QIcon::fromTheme(name);
       }
