@@ -7,7 +7,9 @@
 #include <QStringList>
 
 // Serves image://icon/<name1>/<name2>/... (SPEC.md REQ-F-002).
-// Optionally followed by ?revision=<appearance-revision>; query metadata is not an icon name.
+// Optional query parameters: revision=<appearance-revision> invalidates cached theme results,
+// and logicalSize=<logical-pixels> selects artwork for that logical extent. Qt Quick supplies
+// the physical raster dimensions in requestedSize.
 // The chain is produced by IconNameResolver and carried by DirectoryModel::IconNameRole. Candidates
 // use the shared semantic engine in order, with Qt's unthemed fallback (REQ-F-001). A total miss
 // returns a null pixmap so the consuming HnIcon reports hasError and QML shows the bundled glyph
@@ -20,8 +22,7 @@ class IconImageProvider final : public QQuickImageProvider {
 
  private:
   friend struct IconImageProviderTestAccess;
-  // Key "<name>@<w>x<h>" (REQ-F-020). Misses are cached as null pixmaps too, so a name the theme
-  // lacks costs one theme lookup per pixel size, not one per row.
+  // Keys include the name, physical width and height, and logical extent. Misses are cached too.
   QCache<QString, QPixmap> cache_;
   QStringList appearance_context_;
   int theme_lookup_count_for_test_ = 0;

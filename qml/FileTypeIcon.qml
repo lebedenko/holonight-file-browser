@@ -9,7 +9,7 @@ Item {
     property string iconName
     property bool isDirectory: false
     property real extent: 32
-    property bool preferLogicalSize: false
+    property bool preferLogicalSize: true
     property var failureCache: null
     property string folderFallback: "qrc:/qt/qml/Holonight/Controls/assets/folder.svg"
     property string fileFallback: "qrc:/qt/qml/Holonight/Controls/assets/generic-file.svg"
