@@ -119,17 +119,22 @@ std::optional<Result> lookup(QFile& file, const QString& path, const QString& re
 
 std::optional<Result> lookup(QFile& file, const QString& path, const QString& revision, Tier selected, QSize required,
                              HolonightImages::SourceTransaction& transaction, const std::atomic_bool& cancelled,
-                             const StageCallback& stage, const QByteArray& nativePath) {
-  auto image = HolonightThumbnails::lookupIsolated(
-      cacheRequest(file, path, revision, required, ImageKind::Raster, selected, nativePath), transaction, cancelled,
-      cacheStage(stage));
+                             const StageCallback& stage, const QByteArray& nativePath, bool validatedRaster) {
+  auto request = cacheRequest(file, path, revision, required, ImageKind::Raster, selected, nativePath);
+  if (validatedRaster) {
+    request.kind = HolonightThumbnails::Kind::ValidatedRaster;
+  }
+  auto image = HolonightThumbnails::lookupIsolated(request, transaction, cancelled, cacheStage(stage));
   return image ? std::optional<Result>{Result{std::move(*image), Outcome::Success}} : std::nullopt;
 }
 void storeRaster(QFile& file, const QString& path, const QString& revision, Tier tier, QSize required,
                  const QImage& image, const std::atomic_bool& cancelled, const StageCallback& stage,
-                 const QByteArray& nativePath) {
-  HolonightThumbnails::store(cacheRequest(file, path, revision, required, ImageKind::Raster, tier, nativePath), image,
-                             cancelled, cacheStage(stage));
+                 const QByteArray& nativePath, bool validatedRaster) {
+  auto request = cacheRequest(file, path, revision, required, ImageKind::Raster, tier, nativePath);
+  if (validatedRaster) {
+    request.kind = HolonightThumbnails::Kind::ValidatedRaster;
+  }
+  HolonightThumbnails::store(request, image, cancelled, cacheStage(stage));
 }
 
 void storeSvg(QFile& file, const QString& path, const QString& revision, Tier tier, const QImage& image,

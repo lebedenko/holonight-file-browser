@@ -45,10 +45,11 @@ std::optional<Result> lookup(QFile& file, const QString& path, const QString& re
                              const ImageRuntimeOptions& options = HolonightFileBrowser::defaultImageRuntimeOptions());
 std::optional<Result> lookup(QFile& file, const QString& path, const QString& revision, Tier selected, QSize required,
                              HolonightImages::SourceTransaction& transaction, const std::atomic_bool& cancelled,
-                             const StageCallback& stage = {}, const QByteArray& nativePath = {});
+                             const StageCallback& stage = {}, const QByteArray& nativePath = {},
+                             bool validatedRaster = false);
 void storeRaster(QFile& file, const QString& path, const QString& revision, Tier tier, QSize required,
                  const QImage& image, const std::atomic_bool& cancelled, const StageCallback& stage,
-                 const QByteArray& nativePath);
+                 const QByteArray& nativePath, bool validatedRaster = false);
 void storeSvg(QFile& file, const QString& path, const QString& revision, Tier tier, const QImage& image,
               const std::atomic_bool& cancelled, const StageCallback& stage, const QByteArray& nativePath,
               const std::function<bool()>& stillCurrent);

@@ -1,3 +1,4 @@
+#include "source_identity.h"
 #include "svg_thumbnail_revision.h"
 
 #include <QElapsedTimer>
@@ -255,7 +256,11 @@ ThumbnailResult decodeRaster(QFile& file, const QByteArray& path, const struct s
   const auto required = inspection.orientedSize.width() <= boxPixels && inspection.orientedSize.height() <= boxPixels
                             ? inspection.orientedSize
                             : inspection.orientedSize.scaled(pixelBox, Qt::KeepAspectRatio);
-  const auto cache = cacheRequest(path, metadata, required, HolonightThumbnails::Kind::Raster);
+  auto cache = cacheRequest(path, metadata, required, HolonightThumbnails::Kind::Raster);
+  if (isAvifOrHeif(inspection.format)) {
+    cache.kind = HolonightThumbnails::Kind::ValidatedRaster;
+    cache.revision = sourceIdentity(metadata);
+  }
   if (useDiskCache(boxPixels)) {
     auto hit = HolonightThumbnails::lookupIsolated(cache, client, cancelled);
     if (hit.runtime != HolonightImages::RuntimeStatus::Success) {

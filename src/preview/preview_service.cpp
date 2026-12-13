@@ -1,4 +1,5 @@
 #include "session_pool.h"
+#include "source_identity.h"
 
 #include <QDir>
 #include <QFile>
@@ -144,17 +145,6 @@ constexpr int kResizeDebounceMs = 150;
 constexpr qint64 kTextViewerMaxBytes = 102400;
 constexpr qint64 kSniffBytes = 8192;
 
-QString sourceIdentity(const struct stat& info) {
-  return QStringLiteral("%1:%2:%3:%4:%5:%6:%7")
-      .arg(info.st_dev)
-      .arg(info.st_ino)
-      .arg(info.st_size)
-      .arg(info.st_mtim.tv_sec)
-      .arg(info.st_mtim.tv_nsec)
-      .arg(info.st_ctim.tv_sec)
-      .arg(info.st_ctim.tv_nsec);
-}
-
 bool unchangedSource(QFile& file, const QString& identity) {
   struct stat info{};
   return ::fstat(file.handle(), &info) == 0 && S_ISREG(info.st_mode) && sourceIdentity(info) == identity;
@@ -249,11 +239,17 @@ PreviewResult decodeImage(QFile& file, const QString& path, const QByteArray& na
   std::optional<ThumbnailService::Tier> tier;
   QSize needed;
   bool decodedSource = false;
+  bool validatedRaster = false;
   const HolonightImages::SourceCoordinator coordinate = [&](const HolonightImages::Inspection& inspection,
                                                             HolonightImages::SourceTransaction& transaction) {
     HolonightImages::DecodeResult selected;
     selected.outcome = inspection.outcome;
     if (inspection.outcome != HolonightImages::Outcome::Success || cancel->load()) {
+      return selected;
+    }
+    validatedRaster = isAvifOrHeif(inspection.format);
+    if (validatedRaster && !options.enableAvifAndHeif) {
+      selected.outcome = HolonightImages::Outcome::Unsupported;
       return selected;
     }
     needed = ThumbnailService::requiredSize(inspection.orientedSize, requestedSize);
@@ -262,8 +258,8 @@ PreviewResult decodeImage(QFile& file, const QString& path, const QByteArray& na
                : std::nullopt;
     selected.image = cache.lookup(identity, needed);
     if (selected.image.isNull() && tier) {
-      auto cached =
-          ThumbnailService::lookup(file, path, identity, *tier, needed, transaction, *cancel, stage, nativePath);
+      auto cached = ThumbnailService::lookup(file, path, identity, *tier, needed, transaction, *cancel, stage,
+                                             nativePath, validatedRaster);
       if (cached) {
         selected.image = std::move(cached->image);
       }
@@ -312,7 +308,8 @@ PreviewResult decodeImage(QFile& file, const QString& path, const QByteArray& na
   }
   if (decodedSource && tier && result.raster_outcome == HolonightImages::Outcome::Success &&
       unchangedSource(file, identity)) {
-    ThumbnailService::storeRaster(file, path, identity, *tier, needed, result.image, *cancel, stage, nativePath);
+    ThumbnailService::storeRaster(file, path, identity, *tier, needed, result.image, *cancel, stage, nativePath,
+                                  validatedRaster);
   }
   if (cancel->load()) {
     return result;
@@ -534,7 +531,20 @@ PreviewResult runPreviewJob(const QString& path, const QByteArray& nativePath, q
     };
     return result;
   }
-  if (mime.name().startsWith(QStringLiteral("image/"))) {
+  const auto mimeName = mime.name();
+  const bool stillContainer = mimeName == QLatin1String("image/avif") || mimeName == QLatin1String("image/heic") ||
+                              mimeName == QLatin1String("image/heif") ||
+                              mimeName == QLatin1String("image/heic-sequence") ||
+                              mimeName == QLatin1String("image/heif-sequence");
+  if (stillContainer && !options.enableAvifAndHeif) {
+    result.gate_mime.clear();
+    result.error = {
+        .kind = PreviewService::PreviewErrorKind::Unsupported,
+        .message = QObject::tr("No preview available"),
+    };
+    return result;
+  }
+  if (mimeName.startsWith(QStringLiteral("image/"))) {
     return decodeImage(file, path, nativePath, identity, result, cancel, requestedSize, cache, publish,
                        beforeFullDecode, stage, options, memoryCheckpoint, nullptr, defer);
   }
