@@ -2,7 +2,9 @@
 
 #include <HolonightFileBrowser/preview/runtime_options.h>
 namespace HolonightFileBrowser {
-ImageRuntimeOptions defaultImageRuntimeOptions() { return {QString::fromUtf8(HOLONIGHT_FILE_BROWSER_IMAGE_RUNTIME)}; }
+ImageRuntimeOptions defaultImageRuntimeOptions() {
+  return {.directory = QString::fromUtf8(HOLONIGHT_FILE_BROWSER_IMAGE_RUNTIME)};
+}
 QString imageRuntimeError(HolonightImages::RuntimeStatus status) {
   using HolonightImages::RuntimeStatus;
   switch (status) {

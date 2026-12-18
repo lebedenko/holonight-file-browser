@@ -6,7 +6,8 @@ namespace HolonightFileBrowser {
 // An explicit bundle selection, copied before worker dispatch. No discovery.
 struct ImageRuntimeOptions {
   QString directory;
-  bool enableAvifAndHeif = false;
+  // Preserve the public aggregate member used by installed consumers.
+  bool enableAvifAndHeif = false;  // NOLINT(readability-identifier-naming)
 };
 ImageRuntimeOptions defaultImageRuntimeOptions();
 QString imageRuntimeError(HolonightImages::RuntimeStatus status);

@@ -16,6 +16,4 @@ inline QString sourceIdentity(const struct stat& info) {
       .arg(info.st_ctim.tv_nsec);
 }
 
-inline bool isAvifOrHeif(QByteArrayView format) {
-  return format == "avif" || format == "heif";
-}
+inline bool isAvifOrHeif(QByteArrayView format) { return format == "avif" || format == "heif"; }

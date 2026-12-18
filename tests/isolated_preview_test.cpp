@@ -25,7 +25,7 @@ TEST(IsolatedPreview, MissingRuntimeHasDistinctError) {
   QImage pixels(8, 8, QImage::Format_RGB32);
   pixels.fill(Qt::red);
   ASSERT_TRUE(pixels.save(path));
-  const HolonightFileBrowser::ImageRuntimeOptions options{directory.filePath("absent")};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = directory.filePath("absent")};
   PreviewService service(options);
   service.setTarget(path, false, 0, {}, S_IFREG | 0600, false, {}, {});
   ASSERT_TRUE(QTest::qWaitFor([&] { return !service.busy(); }));
@@ -44,7 +44,7 @@ TEST(IsolatedPreview, CancellationDuringCacheReadPreventsCommitAndLateDisplay) {
   }
   QTemporaryDir directory;
   ASSERT_TRUE(directory.isValid());
-  const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromUtf8(BROWSER_TEST_RUNTIME)};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromUtf8(BROWSER_TEST_RUNTIME)};
   const auto path = directory.filePath("image.png");
   QImage pixels(80, 40, QImage::Format_ARGB32);
   pixels.fill(QColor(220, 10, 30, 100));
@@ -77,7 +77,7 @@ TEST(IsolatedPreview, QualifiedFormatsAndOrientationsPreservePixelsAndBounds) {
   if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty() || QString::fromUtf8(BROWSER_TEST_FIXTURES).isEmpty()) {
     GTEST_SKIP() << "Explicit runtime and fixtures required";
   }
-  const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromUtf8(BROWSER_TEST_RUNTIME)};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromUtf8(BROWSER_TEST_RUNTIME)};
   const QDir fixtures(QString::fromUtf8(BROWSER_TEST_FIXTURES));
   const std::atomic_bool cancelled{false};
   for (const auto& name : {"sample.png", "sample.jpg", "sample.bmp", "sample.tif", "sample.webp", "sample.gif"}) {
@@ -120,7 +120,7 @@ TEST(IsolatedPreview, PrecisionAlphaUnsupportedProfileAndInputLimit) {
   if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty()) {
     GTEST_SKIP() << "Explicit native runtime required";
   }
-  const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromUtf8(BROWSER_TEST_RUNTIME)};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromUtf8(BROWSER_TEST_RUNTIME)};
   QTemporaryDir directory;
   const auto path = directory.filePath("precision.png");
   QImage pixels(3, 2, QImage::Format_RGBA64);
@@ -161,7 +161,7 @@ TEST(IsolatedPreview, TargetChangeWhileCommittingDropsOldPixelsAndCache) {
     GTEST_SKIP() << "Explicit native runtime required";
   }
   QTemporaryDir directory;
-  const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromUtf8(BROWSER_TEST_RUNTIME)};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromUtf8(BROWSER_TEST_RUNTIME)};
   const auto oldPath = directory.filePath("old.png");
   const auto newPath = directory.filePath("new.png");
   QImage pixels(40, 20, QImage::Format_RGB32);
@@ -242,7 +242,7 @@ TEST_F(WarmPreview, RevisitPreservesOrientedDimensionsMetadataAndProgressivePixe
   ASSERT_TRUE(fixture.resize(0));
   ASSERT_EQ(fixture.write(bytes), bytes.size());
   fixture.close();
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   select(service, path);
   ASSERT_TRUE(service.hasImage());
   const auto image = service.image();
@@ -264,7 +264,7 @@ TEST_F(WarmPreview, RevisitPreservesOrientedDimensionsMetadataAndProgressivePixe
   service.setQuickLookActive(true);
   select(service, path);
   EXPECT_EQ(service.image(), image);
-  PreviewService fresh({runtime});
+  PreviewService fresh({.directory = runtime});
   select(fresh, path);
   EXPECT_EQ(fresh.previewErrorKind(), PreviewService::PreviewErrorKind::RuntimeUnavailable);
 }
@@ -286,7 +286,7 @@ TEST_F(WarmPreview, DiskHitKeepsSourceExifOrientationAndNotificationOrder) {
   QImage expected;
   QSize sourceSize;
   {
-    PreviewService seed({runtime});
+    PreviewService seed({.directory = runtime});
     select(seed, path);
     ASSERT_TRUE(seed.hasImage());
     ASSERT_EQ(seed.exifMake(), "Cam");
@@ -296,7 +296,7 @@ TEST_F(WarmPreview, DiskHitKeepsSourceExifOrientationAndNotificationOrder) {
   }
   int cacheDecodes = 0;
   int sourceDecodes = 0;
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   PreviewServiceTestAccess::stage(service, [&](ThumbnailService::Stage stage) {
     cacheDecodes += stage == ThumbnailService::Stage::CacheDecode;
     sourceDecodes += stage == ThumbnailService::Stage::OriginalDecode;
@@ -321,7 +321,7 @@ TEST_F(WarmPreview, ResolutionUpgradeAndEvictionStillRequireRuntime) {
   const auto first = makeImage("first.png", {1600, 1200});
   const auto second = makeImage("second.png");
   const auto third = makeImage("third.png");
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   service.setRequestedSize(PreviewService::PreviewConsumer::Pane, {128, 128});
   select(service, first);
   select(service, second);
@@ -343,7 +343,7 @@ TEST_F(WarmPreview, ResolutionUpgradeAndEvictionStillRequireRuntime) {
 TEST_F(WarmPreview, ImageBudgetEvictsBeforeTwoEntries) {
   const auto first = makeImage("first.png", {3000, 3000});
   const auto second = makeImage("second.png", {3000, 3000});
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   service.setRequestedSize(PreviewService::PreviewConsumer::Pane, {3000, 3000});
   select(service, first);
   ASSERT_TRUE(service.hasImage());
@@ -358,7 +358,7 @@ TEST_F(WarmPreview, ImageBudgetEvictsBeforeTwoEntries) {
 
 TEST_F(WarmPreview, ChangedRemovedAndUnreadableSourcesCannotReusePixels) {
   const auto path = makeImage("source.bmp");
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   for (const auto action : {0, 1, 2, 3}) {
     SCOPED_TRACE(action);
     if (action != 0) {
@@ -396,7 +396,7 @@ TEST_F(WarmPreview, ChangedRemovedAndUnreadableSourcesCannotReusePixels) {
 
 TEST_F(WarmPreview, MutationAtMemoryCheckpointInvalidatesMemoryAndDiskCandidate) {
   const auto path = makeImage("source.bmp");
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   select(service, path);
   ASSERT_TRUE(service.hasImage());
   struct stat original{};
@@ -425,7 +425,7 @@ TEST_F(WarmPreview, MemoryCheckpointSuppressesCancelledSupersededTimedOutAndShut
     SCOPED_TRACE(action);
     QSemaphore reached;
     QSemaphore resume;
-    PreviewService service({runtime});
+    PreviewService service({.directory = runtime});
     select(service, first);
     select(service, second);
     PreviewServiceTestAccess::memory(service, [&] {
@@ -461,7 +461,7 @@ TEST_F(WarmPreview, NativeFilenameRevisitUsesVerifiedDescriptor) {
   const auto native =
       QFile::encodeName(directory.path()) + "/native-" + QByteArray(1, static_cast<char>(0xff)) + ".png";
   ASSERT_EQ(::rename(QFile::encodeName(original).constData(), native.constData()), 0);
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   select(service, QFile::decodeName(native), native);
   ASSERT_TRUE(service.hasImage());
   hideRuntime();
@@ -472,7 +472,7 @@ TEST_F(WarmPreview, NativeFilenameRevisitUsesVerifiedDescriptor) {
 
 TEST_F(WarmPreview, OversizedImageIsDisplayedButNotRetained) {
   const auto path = makeImage("oversized.png", {4100, 4100});
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   service.setRequestedSize(PreviewService::PreviewConsumer::Pane, {4100, 4100});
   select(service, path);
   ASSERT_TRUE(service.hasImage());
@@ -486,7 +486,7 @@ TEST_F(WarmPreview, CancelledAcquisitionDoesNotPopulateMemory) {
   const auto path = makeImage("cancelled.png");
   QSemaphore reached;
   QSemaphore resume;
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   PreviewServiceTestAccess::stage(service, [&](ThumbnailService::Stage stage) {
     if (stage == ThumbnailService::Stage::BeforeCommit) {
       reached.release();
@@ -509,7 +509,7 @@ TEST_F(WarmPreview, CancelledAcquisitionDoesNotPopulateMemory) {
 TEST_F(WarmPreview, MemoryHitDeliversWhileSupersededDecodeIsBlocked) {
   const auto warm = makeImage("warm.png", {80, 40}, Qt::red);
   const auto slow = makeImage("slow.png", {80, 40}, Qt::blue);
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   select(service, warm);
   ASSERT_TRUE(service.hasImage());
   QSemaphore reached;
@@ -539,7 +539,7 @@ TEST(ProtectedPreview, RepeatedSelectionsReuseWorkersAndPreservePixels) {
   }
   QTemporaryDir directory;
   ASSERT_TRUE(directory.isValid());
-  PreviewService service({runtime});
+  PreviewService service({.directory = runtime});
   for (int number = 0; number < 36; ++number) {
     const auto path = directory.filePath(QString("image-%1.png").arg(number));
     QImage image(80, 40, QImage::Format_RGB32);

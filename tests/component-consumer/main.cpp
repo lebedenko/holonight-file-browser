@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
 #endif
 #if defined(COMPONENT_Preview) || defined(COMPONENT_PreviewQuick)
   if (argc > 1 && !QString::fromLocal8Bit(argv[1]).isEmpty()) {
-    const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromLocal8Bit(argv[1])};
+    const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromLocal8Bit(argv[1])};
     QTemporaryDir directory;
     const auto path = directory.filePath("pixels.png");
     QImage pixels(32, 32, QImage::Format_RGB32);

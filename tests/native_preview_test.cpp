@@ -19,7 +19,7 @@ TEST(NativePreview, IdenticalDisplayNamesOpenDistinctDescriptors) {
   if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty()) {
     GTEST_SKIP() << "Explicit native runtime required";
   }
-  const HolonightFileBrowser::ImageRuntimeOptions options{QString::fromUtf8(BROWSER_TEST_RUNTIME)};
+  const HolonightFileBrowser::ImageRuntimeOptions options{.directory = QString::fromUtf8(BROWSER_TEST_RUNTIME)};
   QTemporaryDir directory;
   ASSERT_TRUE(directory.isValid());
   const auto root = QFile::encodeName(directory.path());
