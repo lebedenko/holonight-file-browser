@@ -1,5 +1,8 @@
 # Contributing
 
+Before changing shared file views and selection, read the umbrella theme usage rules
+([coordinated checkout](../docs/design/theme-usage.md) · [standalone](https://github.com/lebedenko/holonight/blob/main/docs/design/theme-usage.md)).
+
 Use `task build` and `task test` for incremental native CMake/CTest work. Native builds
 consume installed packages; use `CMAKE_PREFIX_PATH` for an explicit development prefix.
 Use `task format` for the pinned formatter and `task check` for container acceptance.
