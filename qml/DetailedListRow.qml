@@ -22,6 +22,7 @@ HnListDelegate {
         RelativeLineNumber {
             rowIndex: root.rowIndex
             cursorIndex: root.cursorIndex
+            color: root.selected ? root.contentForeground : defaultForeground
         }
     }
     property Component selectionContent
@@ -53,6 +54,7 @@ HnListDelegate {
         HnLabel {
             objectName: "sizeColumnField"
             rawText: root.sizeText
+            color: root.secondaryForeground
             elide: Text.ElideRight
             visible: root.columns.showSize
             Layout.preferredWidth: root.columns.sizeWidth
@@ -63,6 +65,7 @@ HnListDelegate {
         HnLabel {
             objectName: "modifiedColumnField"
             rawText: root.modifiedText
+            color: root.secondaryForeground
             elide: Text.ElideRight
             visible: root.columns.showModified
             Layout.preferredWidth: root.columns.modifiedWidth
@@ -77,6 +80,7 @@ HnListDelegate {
             spacing: root.columns.spacing
             FileTypeIcon {
                 iconName: root.fileIconName
+                selectedForeground: root.selected ? root.contentForeground : undefined
                 isDirectory: root.isDirectory
                 Layout.preferredWidth: 32
                 Layout.leftMargin: 8
@@ -86,7 +90,7 @@ HnListDelegate {
                 elide: Text.ElideRight
                 font.bold: root.isDirectory && !root.fileIsSymlink
                 font.italic: root.fileIsSymlink
-                color: root.fileIsSymlink ? HoloniightPalette.textSecondary : HoloniightPalette.textPrimary
+                color: root.fileIsSymlink ? root.secondaryForeground : root.contentForeground
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Layout.rightMargin: 8

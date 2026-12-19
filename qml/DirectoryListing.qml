@@ -47,7 +47,9 @@ ListView {
         required property bool statFailed
         required property string statError
         width: root.width
-        highlighted: ListView.isCurrentItem || root.selectedPaths.indexOf(path) >= 0
+        currentItemSelects: false
+        highlighted: root.selectedPaths.indexOf(path) >= 0
+        keyboardCursor: ListView.isCurrentItem && root.activeFocus && root.HnInputInteraction.keyboardInput
         title: name
         subtitle: statFailed ? statError : (isDir ? qsTr("Folder") : "")
         leadingContent: root.iconProvider.length > 0 ? fileIcon : null

@@ -6,6 +6,7 @@ import Holonight.Core
 Item {
     id: iconCell
     objectName: "iconColumnField"
+    property var selectedForeground
     property string iconName
     property bool isDirectory: false
     property real extent: 32
@@ -50,6 +51,7 @@ Item {
         anchors.centerIn: parent
         size: iconCell.extent
         source: !iconCell.showFallback ? "" : iconCell.isDirectory ? iconCell.folderFallback : iconCell.fileFallback
+        normalColor: iconCell.selectedForeground ?? HoloniightPalette.textSecondary
         visible: iconCell.showFallback
     }
     // Keep a visible marker even if the packaged SVG cannot be decoded.
@@ -60,12 +62,12 @@ Item {
         height: iconCell.extent
         radius: 3
         color: "transparent"
-        border.color: HoloniightPalette.textMuted
+        border.color: iconCell.selectedForeground ?? HoloniightPalette.textMuted
         visible: iconCell.showFallback && fallbackIcon.hasError
         Text {
             anchors.centerIn: parent
             text: "?"
-            color: HoloniightPalette.textMuted
+            color: iconCell.selectedForeground ?? HoloniightPalette.textMuted
             font.pixelSize: 14
         }
     }

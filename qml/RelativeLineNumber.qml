@@ -13,7 +13,8 @@ HnLabel {
     textFormat: Text.PlainText
     font.weight: isCursorRow ? Font.Bold : Font.Normal
     rawText: isCursorRow ? String(rowIndex + 1) : String(Math.abs(rowIndex - cursorIndex))
-    color: isCursorRow ? HoloniightPalette.accentViolet : HoloniightPalette.textMuted
+    readonly property color defaultForeground: isCursorRow ? HoloniightPalette.accentViolet : HoloniightPalette.textMuted
+    color: root.defaultForeground
     horizontalAlignment: isCursorRow ? Text.AlignLeft : Text.AlignRight
     verticalAlignment: Text.AlignVCenter
     leftPadding: 8

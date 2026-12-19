@@ -87,7 +87,7 @@ Item {
   DetailedListRow {
     id: row
     columns: columns; width: parent.width; filename: "Image"; sizeText: "12 KB"; modifiedText: "Today"
-    gutterContent: Item { implicitHeight: 24 }
+    checked: true; rowIndex: 1; cursorIndex: 1
     selectionContent: Item { implicitHeight: 24 }
     editorContent: Item { objectName: "inlineEditor"; implicitHeight: 24 }
   }
@@ -101,6 +101,14 @@ Item {
   }
   auto* columns = detail_object->property("columns").value<QObject*>();
   auto* row = detail_object->property("row").value<QObject*>();
+  for (const auto* name : {"sizeColumnField", "modifiedColumnField", "lineNumberGutterField", "fallbackFileIcon"}) {
+    auto* item = row->findChild<QObject*>(name);
+    if (!item || item->property(item->objectName() == "fallbackFileIcon" ? "resolvedColor" : "color") !=
+                     row->property("contentForeground")) {
+      std::cerr << "Incorrect selected foreground for " << name;
+      return 11;
+    }
+  }
   for (const auto width : {800, 500, 300}) {
     detail_object->setProperty("width", width);
     QCoreApplication::processEvents();
@@ -131,6 +139,14 @@ Item {
   }
   if (view->property("count").toInt() != 1) {
     return 7;
+  }
+  auto* current = view->property("currentItem").value<QObject*>();
+  if (!current || current->property("selected").toBool()) {
+    return 12;
+  }
+  view->setProperty("selectedPaths", QStringList{file.fileName()});
+  if (!current->property("selected").toBool()) {
+    return 13;
   }
   view->setParentItem(nullptr);
 #endif
