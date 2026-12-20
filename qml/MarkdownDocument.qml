@@ -63,7 +63,7 @@ MarkdownView {
         headings.h4.separatorColor: HoloniightPalette.borderSubtle
         headings.h5.separatorColor: HoloniightPalette.borderSubtle
         headings.h6.separatorColor: HoloniightPalette.borderSubtle
-        linkColor: HoloniightPalette.accentBlue
+        linkColor: HoloniightPalette.primary
         quoteRuleColor: HoloniightPalette.borderSubtle
         thematicBreakColor: HoloniightPalette.borderSubtle
     }

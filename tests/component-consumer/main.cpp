@@ -35,7 +35,15 @@ int main(int argc, char** argv) {
   QQmlEngine engine;
   QQmlComponent component(&engine);
 #ifdef COMPONENT_Markdown
-  component.setData("import Holonight.FileBrowser.Markdown; MarkdownDocument { markdown: \"hello\" }", {});
+  component.setData(R"qml(
+    import Holonight.Core
+    import Holonight.FileBrowser.Markdown
+    MarkdownDocument {
+        markdown: "[Example](https://example.org)"
+        readonly property bool linkMatches: style.linkColor === HoloniightPalette.primary
+    }
+  )qml",
+                    {});
 #else
   component.setData(
       "import QtQuick; import Holonight.FileBrowser.Preview; Item { TextPreview {} FilePreview { service: null } }",
@@ -46,6 +54,11 @@ int main(int argc, char** argv) {
     qWarning() << component.errors();
     return 1;
   }
+#ifdef COMPONENT_Markdown
+  if (!object->property("linkMatches").toBool()) {
+    return 2;
+  }
+#endif
   delete object;
 #else
   QCoreApplication app(argc, argv);
