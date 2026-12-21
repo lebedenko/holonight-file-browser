@@ -85,7 +85,7 @@ if(BUILD_FILE_BROWSER_PREVIEW)
   browser_component(Preview preview
     src/preview/runtime_options.cpp src/preview/exif_reader.cpp src/preview/preview_service.cpp src/preview/session_pool.cpp src/preview/text_line_model.cpp
     src/preview/text_lines.cpp src/preview/text_preview_service.cpp src/preview/thumbnail_service.cpp
-    src/preview/thumbnail_cache.cpp src/preview/thumbnail_decoder.cpp src/preview/svg_helper.cpp
+    src/preview/thumbnail_cache.cpp src/preview/thumbnail_decoder.cpp src/preview/svg_helper.cpp src/preview/svg_source_capture.cpp
     include/HolonightFileBrowser/preview/preview_service.h include/HolonightFileBrowser/preview/text_line_model.h)
   target_link_libraries(holonight_file_browser_preview PUBLIC Qt6::Gui HolonightImages::Isolated HolonightThumbnails::Isolated PRIVATE Qt6::Svg)
   target_compile_definitions(holonight_file_browser_preview PRIVATE HOLONIGHT_FILE_BROWSER_IMAGE_RUNTIME="${HOLONIGHT_FILE_BROWSER_IMAGE_RUNTIME}")

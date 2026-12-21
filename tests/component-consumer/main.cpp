@@ -13,6 +13,7 @@
 #include <HolonightFileBrowser/storage/capacity_probe.h>
 #endif
 #ifdef COMPONENT_Preview
+#include <HolonightFileBrowser/preview/svg_source_capture.h>
 #include <HolonightFileBrowser/preview/text_lines.h>
 #endif
 #if defined(COMPONENT_Preview) || defined(COMPONENT_PreviewQuick)
@@ -63,6 +64,8 @@ int main(int argc, char** argv) {
 #else
   QCoreApplication app(argc, argv);
 #ifdef COMPONENT_Preview
+  HolonightFileBrowser::SvgSourceCapture capture;
+  if (capture.capture("relative.svg", false) != HolonightImages::Outcome::IoFailure) return 6;
   if (TextLines::splitLines(QStringLiteral("one\ntwo")).size() != 2) {
     return 1;
   }
