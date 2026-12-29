@@ -19,6 +19,22 @@
 #include <iostream>
 #include <memory>
 
+#ifdef QUICK_CONSUMER
+namespace {
+bool hasSelectedForeground(QObject* row) {
+  for (const auto* name : {"sizeColumnField", "modifiedColumnField", "lineNumberGutterField", "fallbackFileIcon"}) {
+    auto* item = row->findChild<QObject*>(name);
+    if (item == nullptr || item->property(item->objectName() == "fallbackFileIcon" ? "resolvedColor" : "color") !=
+                               row->property("contentForeground")) {
+      std::cerr << "Incorrect selected foreground for " << name;
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+#endif
+
 int main(int argc, char** argv) {
 #ifdef QUICK_CONSUMER
   QGuiApplication app(argc, argv);
@@ -101,13 +117,8 @@ Item {
   }
   auto* columns = detail_object->property("columns").value<QObject*>();
   auto* row = detail_object->property("row").value<QObject*>();
-  for (const auto* name : {"sizeColumnField", "modifiedColumnField", "lineNumberGutterField", "fallbackFileIcon"}) {
-    auto* item = row->findChild<QObject*>(name);
-    if (!item || item->property(item->objectName() == "fallbackFileIcon" ? "resolvedColor" : "color") !=
-                     row->property("contentForeground")) {
-      std::cerr << "Incorrect selected foreground for " << name;
-      return 11;
-    }
+  if (!hasSelectedForeground(row)) {
+    return 11;
   }
   for (const auto width : {800, 500, 300}) {
     detail_object->setProperty("width", width);
@@ -141,7 +152,7 @@ Item {
     return 7;
   }
   auto* current = view->property("currentItem").value<QObject*>();
-  if (!current || current->property("selected").toBool()) {
+  if (current == nullptr || current->property("selected").toBool()) {
     return 12;
   }
   view->setProperty("selectedPaths", QStringList{file.fileName()});

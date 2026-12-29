@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QTemporaryDir>
 
+#include <array>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <linux/filter.h>
@@ -19,13 +20,31 @@ using namespace HolonightImages;
 using namespace SvgAcquisitionDetail;
 
 TEST(SvgCapture, IndependentManifestValidation) {
-  for (const auto& name : {"", "/a", ".", "..", "a//b", "a/../b", "a%2fb", "a:b", "a#b", "a?b", "a\\b", "a\nb", "a ",
-                           "doc.svg", "doc.svg/a"})
+  for (const auto& name : {
+           "",
+           "/a",
+           ".",
+           "..",
+           "a//b",
+           "a/../b",
+           "a%2fb",
+           "a:b",
+           "a#b",
+           "a?b",
+           "a\\b",
+           "a\nb",
+           "a ",
+           "doc.svg",
+           "doc.svg/a",
+       }) {
     EXPECT_FALSE(validNames({name}, "doc.svg")) << name;
+  }
   EXPECT_FALSE(validNames({"a", "a"}, "doc.svg"));
   EXPECT_FALSE(validNames({"a/b/c", "a"}, "doc.svg"));
   QStringList names;
-  for (int n = 0; n < 255; ++n) names.append(QString::number(n));
+  for (int index = 0; index < 255; ++index) {
+    names.append(QString::number(index));
+  }
   names.append(QString(512, QChar(0xe9)));
   EXPECT_TRUE(validNames(names, "doc.svg"));
   names.last().append('x');
@@ -35,14 +54,17 @@ TEST(SvgCapture, IndependentManifestValidation) {
   EXPECT_FALSE(validNames(names, "doc.svg"));
 }
 
-class SvgFiles : public testing::Test {
- protected:
+struct SvgFixtureData {
   QTemporaryDir dir;
   const QByteArray path = QFile::encodeName(dir.filePath("doc.svg"));
   int base = -1;
   struct stat identity{};
   std::atomic_bool cancel{false};
   QByteArray xml = "<svg width='12' height='6'><image href='sub/é.png'/><image href='sub/é.png'/></svg>";
+};
+
+class SvgFiles : public testing::Test, protected SvgFixtureData {
+ protected:
   void writeFile(const QString& name, const QByteArray& bytes) {
     QFile file(dir.filePath(name));
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
@@ -53,12 +75,15 @@ class SvgFiles : public testing::Test {
     ASSERT_TRUE(QDir(dir.path()).mkdir("sub"));
     writeFile("doc.svg", xml);
     writeFile("sub/é.png", "bytes");
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg) POSIX open.
     base = open(QFile::encodeName(dir.path()).constData(), O_DIRECTORY | O_CLOEXEC);
     ASSERT_GE(base, 0);
     ASSERT_EQ(stat(path.constData(), &identity), 0);
   }
   void TearDown() override {
-    if (base >= 0) close(base);
+    if (base >= 0) {
+      close(base);
+    }
   }
   SvgAcquisition acquire(const std::function<void()>& barrier = {}) {
     return readResources(base, "doc.svg", identity, xml, {"sub/é.png"}, cancel, barrier);
@@ -71,7 +96,7 @@ TEST_F(SvgFiles, MainLimitCancellationAndSpecialFiles) {
   ASSERT_TRUE(QFile::resize(QFile::decodeName(path), 10 * 1024 * 1024));
   EXPECT_EQ(capture.capture(path, cancel), Outcome::Success);
   EXPECT_EQ(capture.bytes().size(), 10 * 1024 * 1024);
-  ASSERT_TRUE(QFile::resize(QFile::decodeName(path), 10 * 1024 * 1024 + 1));
+  ASSERT_TRUE(QFile::resize(QFile::decodeName(path), (10 * 1024 * 1024) + 1));
   EXPECT_EQ(capture.capture(path, cancel), Outcome::ResourceLimit);
   EXPECT_TRUE(capture.bytes().isEmpty());
   EXPECT_EQ(capture.capture(path, true), Outcome::Cancelled);
@@ -85,7 +110,7 @@ TEST_F(SvgFiles, MainLimitCancellationAndSpecialFiles) {
 
 TEST_F(SvgFiles, CombinedLimit) {
   const auto file = dir.filePath("sub/é.png");
-  const auto remaining = 256LL * 1024 * 1024 - xml.size();
+  const auto remaining = (256LL * 1024 * 1024) - xml.size();
   ASSERT_TRUE(QFile::resize(file, remaining));
   EXPECT_EQ(acquire().outcome, Outcome::Success);
   ASSERT_TRUE(QFile::resize(file, remaining + 1));
@@ -105,6 +130,7 @@ TEST_F(SvgFiles, RevalidationRejectsObservedChanges) {
 }
 
 TEST_F(SvgFiles, MountCrossingAndUnavailableSyscallFailClosed) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg) POSIX open.
   const int root = open("/", O_DIRECTORY | O_CLOEXEC);
   ASSERT_GE(root, 0);
   struct stat main{};
@@ -114,23 +140,31 @@ TEST_F(SvgFiles, MountCrossingAndUnavailableSyscallFailClosed) {
   close(root);
   ASSERT_EQ(acquire().outcome, Outcome::Success);
   ASSERT_EXIT(([&] {
-                sock_filter filter[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
-                                        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat2, 0, 1),
-                                        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-                                        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
-                sock_fprog prog{4, filter};
-                if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog))
+                std::array<sock_filter, 4> filter{{
+                    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat2, 0, 1),
+                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+                }};
+                sock_fprog prog{.len = filter.size(), .filter = filter.data()};
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg) Linux prctl.
+                if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog)) {
                   _exit(2);
+                }
                 _exit(acquire().outcome == Outcome::IoFailure ? 0 : 1);
               }()),
               testing::ExitedWithCode(0), "");
 }
 
 TEST_F(SvgFiles, MovedCapturePinsDirectoryAcrossRename) {
-  if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty()) GTEST_SKIP();
+  if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty()) {
+    GTEST_SKIP();
+  }
   SvgSourceCapture original;
   ASSERT_EQ(original.capture(path, cancel), Outcome::Success);
   auto moved = std::move(original);
+  // The moved-from capture must expose no bytes after transferring its unique state.
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.Move)
   EXPECT_TRUE(original.bytes().isEmpty());
   QTemporaryDir target;
   ASSERT_TRUE(target.isValid());

@@ -13,7 +13,7 @@ using SvgSourcePtr = std::shared_ptr<const CapturedSvg>;
 struct SvgAcquisition {
   HolonightImages::Outcome outcome;
   HolonightImages::SvgResourceReason reason = HolonightImages::SvgResourceReason::None;
-  SvgSourcePtr source{};
+  SvgSourcePtr source;
 };
 
 // Synchronous, worker-owned. A successful capture pins the parent and main file.
