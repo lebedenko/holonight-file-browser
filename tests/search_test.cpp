@@ -206,3 +206,26 @@ TEST(BrowserSearch, BatchesAndCooperativeCancellation) {
   }));
   EXPECT_EQ(sizes, (QList<qsizetype>{256}));
 }
+
+TEST(BrowserSearch, DisappearingSubtreeReportsIncompleteTraversal) {
+  QTemporaryDir directory;
+  ASSERT_TRUE(QDir(directory.path()).mkdir("child"));
+  ASSERT_TRUE(QDir(directory.path()).mkdir("other"));
+  for (int i = 0; i < 255; ++i) {
+    QFile file(directory.filePath(QString::number(i)));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+  }
+  QStringList diagnostics;
+  const auto policy = SearchExclusionPolicy::compile({}, diagnostics);
+  const std::atomic_bool cancelled{false};
+  int count = 0;
+  EXPECT_FALSE(scanPaths(directory.path(), false, policy, cancelled, [&](const auto& batch) {
+    count += batch.size();
+    if (count == 256) {
+      const auto child = std::ranges::find(batch, true, &PathCandidate::directory);
+      ASSERT_NE(child, batch.end());
+      EXPECT_TRUE(QDir(directory.path()).rename(child->relative_path, "moved"));
+    }
+  }));
+  EXPECT_EQ(count, 257);
+}

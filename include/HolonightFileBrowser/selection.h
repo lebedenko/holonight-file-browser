@@ -1,6 +1,7 @@
 #pragma once
 #include <QByteArray>
 #include <QList>
+#include <QSet>
 
 #include <algorithm>
 namespace HolonightFileBrowser {
@@ -52,18 +53,21 @@ class Selection {
     if (first > last) {
       std::swap(first, last);
     }
+    QSet<QByteArray> membership(selected.cbegin(), selected.cend());
     for (auto row = first; row <= last; ++row) {
-      if (!order[row].isEmpty() && !selected.contains(order[row])) {
+      if (!order[row].isEmpty() && !membership.contains(order[row])) {
+        membership.insert(order[row]);
         selected.append(order[row]);
       }
     }
   }
   void reconcile(const QList<QByteArray>& available) {
-    selected.removeIf([&](const auto& identity) { return !available.contains(identity); });
-    if (!available.contains(current)) {
+    const QSet<QByteArray> membership(available.cbegin(), available.cend());
+    selected.removeIf([&](const auto& identity) { return !membership.contains(identity); });
+    if (!membership.contains(current)) {
       current.clear();
     }
-    if (!available.contains(anchor)) {
+    if (!membership.contains(anchor)) {
       anchor.clear();
     }
   }

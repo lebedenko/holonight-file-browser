@@ -2,6 +2,7 @@
 
 #include <HolonightFileBrowser/native_path.h>
 #include <HolonightFileBrowser/search/path_scanner.h>
+#include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
 #include <memory>
@@ -30,22 +31,23 @@ bool classifyEntry(int descriptor, const dirent& entry, bool& isDirectory) {
   isDirectory = S_ISDIR(metadata.st_mode);
   return true;
 }
-void scanFolder(const QByteArray& folder, const QString& root, const QByteArray& prefix, QList<QByteArray>& pending,
+bool scanFolder(const QByteArray& folder, const QString& root, const QByteArray& prefix, QList<QByteArray>& pending,
                 QVector<PathCandidate>& batch, bool includeHidden, const SearchExclusionPolicy& policy,
                 const std::atomic_bool& cancelled, const PathBatchReady& batchReady) {
   const std::unique_ptr<DIR, DirectoryCloser> directory(::opendir(folder.constData()));
   if (!directory) {
-    return;
+    return false;
   }
   const int descriptor = ::dirfd(directory.get());
   if (descriptor < 0) {
-    return;
+    return false;
   }
   const auto folderPrefix = folder.endsWith('/') ? folder : folder + '/';
   while (!cancelled.load()) {
+    errno = 0;
     const auto* entry = ::readdir(directory.get());
     if (entry == nullptr) {
-      return;
+      return errno == 0;
     }
     const QByteArray name(static_cast<const char*>(entry->d_name));
     if (name == "." || name == ".." || (!includeHidden && name.startsWith('.'))) {
@@ -77,11 +79,9 @@ void scanFolder(const QByteArray& folder, const QString& root, const QByteArray&
     if (batch.size() == 256) {
       batchReady(std::move(batch));
       batch.clear();
-      if (cancelled.load()) {
-        return;
-      }
     }
   }
+  return true;
 }
 }  // namespace
 bool scanNativePaths(const QByteArray& root, bool includeHidden, const SearchExclusionPolicy& policy,
@@ -99,14 +99,17 @@ bool scanNativePaths(const QByteArray& root, bool includeHidden, const SearchExc
   const auto displayRoot = QFile::decodeName(cleaned);
   QList<QByteArray> pending{cleaned};
   QVector<PathCandidate> batch;
+  bool complete = true;
   while (!pending.isEmpty() && !cancelled.load()) {
     const auto folder = pending.takeLast();
-    scanFolder(folder, displayRoot, prefix, pending, batch, includeHidden, policy, cancelled, batchReady);
+    if (!scanFolder(folder, displayRoot, prefix, pending, batch, includeHidden, policy, cancelled, batchReady)) {
+      complete = false;
+    }
   }
   if (!cancelled.load() && !batch.isEmpty()) {
     batchReady(std::move(batch));
   }
-  return true;
+  return complete;
 }
 bool scanPaths(const QString& root, bool includeHidden, const SearchExclusionPolicy& policy,
                const std::atomic_bool& cancelled, const PathBatchReady& batchReady) {

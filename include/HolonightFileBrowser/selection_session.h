@@ -53,7 +53,8 @@ class SelectionSession : public QObject {
  private:
   [[nodiscard]] QByteArray identity(int row) const;
   void removeIneligible();
-  QList<QByteArray> ineligible_;
+  QSet<QByteArray> visible_;
+  QSet<QByteArray> ineligible_;
   Selection state_;
   QList<QByteArray> order_;
   QList<QByteArray> rectangle_initial_;

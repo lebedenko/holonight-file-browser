@@ -5,18 +5,20 @@ namespace HolonightFileBrowser {
 QByteArray SelectionSession::identity(int row) const { return order_.value(row); }
 int SelectionSession::hiddenSelectedCount() const {
   return static_cast<int>(std::count_if(state_.selected.begin(), state_.selected.end(),
-                                        [this](const auto& nativePath) { return !order_.contains(nativePath); }));
+                                        [this](const auto& nativePath) { return !visible_.contains(nativePath); }));
 }
 void SelectionSession::removeIneligible() {
   state_.selected.removeIf(
       [this](const auto& nativePath) { return nativePath.isEmpty() || ineligible_.contains(nativePath); });
 }
 void SelectionSession::setVisibleEntries(const QList<QByteArray>& order, const QList<QByteArray>& ineligible) {
-  if (order_ == order && ineligible_ == ineligible) {
+  const QSet<QByteArray> excluded(ineligible.cbegin(), ineligible.cend());
+  if (order_ == order && ineligible_ == excluded) {
     return;
   }
   order_ = order;
-  ineligible_ = ineligible;
+  visible_ = QSet<QByteArray>(order.cbegin(), order.cend());
+  ineligible_ = excluded;
   removeIneligible();
   emit changed();
 }
@@ -48,7 +50,7 @@ void SelectionSession::restoreCursor(const QByteArray& nativePath) {
 void SelectionSession::move(int row) {
   const auto nativePath = identity(row);
   state_.current = nativePath;
-  if (mode_ == Mode::Visual && !nativePath.isEmpty() && order_.contains(state_.anchor)) {
+  if (mode_ == Mode::Visual && !nativePath.isEmpty() && visible_.contains(state_.anchor)) {
     state_.range(order_, nativePath);
   }
   removeIneligible();
@@ -123,9 +125,11 @@ void SelectionSession::beginRectangle(bool additive) {
 }
 void SelectionSession::updateRectangle(const QList<int>& rows) {
   state_.selected = rectangle_initial_;
+  QSet<QByteArray> membership(state_.selected.cbegin(), state_.selected.cend());
   for (const auto row : rows) {
     const auto nativePath = identity(row);
-    if (!nativePath.isEmpty() && !state_.selected.contains(nativePath)) {
+    if (!nativePath.isEmpty() && !membership.contains(nativePath)) {
+      membership.insert(nativePath);
       state_.selected.append(nativePath);
     }
   }

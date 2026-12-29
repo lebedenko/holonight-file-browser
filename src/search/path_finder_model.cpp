@@ -128,9 +128,30 @@ bool BrowserPathFinderModel::isDirectoryAt(int row) const {
 }
 
 void BrowserPathFinderModel::reportMissing(const QString& path) {
-  error_ = tr("Selected result no longer exists. Search again.");
-  missing_paths_[stateKey(root_path_, include_hidden_)].insert(path);
-  invalidatePaths({path});
+  QSet<QByteArray> paths{QFile::encodeName(path)};
+  for (const auto& row : rows_) {
+    if (row.path == path) {
+      paths.insert(row.native_path);
+    }
+  }
+  reportMissingPaths(paths, path);
+}
+
+void BrowserPathFinderModel::reportMissingNative(const QByteArray& path) {
+  reportMissingPaths({path}, QFile::decodeName(path));
+}
+
+void BrowserPathFinderModel::reportMissingPaths(const QSet<QByteArray>& paths, const QString& display) {
+  auto& entry = touchCache(stateKey(root_path_, include_hidden_));
+  entry.missing.unite(paths);
+  if (!entry.incomplete) {
+    error_ = tr("Selected result no longer exists. Search again.");
+  }
+  if (rank_cancel_) {
+    rank_cancel_->store(true);
+  }
+  ++rank_serial_;
+  invalidatePaths({display});
   rank_timer_.start(0);
   emit stateChanged();
 }
@@ -163,6 +184,18 @@ QString BrowserPathFinderModel::stateKey(const QString& root, bool hidden) {
   return (hidden ? QStringLiteral("h:") : QStringLiteral("v:")) + root;
 }
 
+BrowserPathFinderModel::CachedIndex& BrowserPathFinderModel::touchCache(const QString& key) {
+  constexpr int capacity = 4;
+  recency_.removeAll(key);
+  recency_.prepend(key);
+  if (recency_.size() > capacity) {
+    const auto selected = stateKey(root_path_, include_hidden_);
+    const auto victim = recency_.last() == selected ? recency_.size() - 2 : recency_.size() - 1;
+    cache_.remove(recency_.takeAt(victim));
+  }
+  return cache_[key];
+}
+
 void BrowserPathFinderModel::setRoot(const QString& rootPath) {
   if (shutting_down_) {
     return;
@@ -172,8 +205,22 @@ void BrowserPathFinderModel::setRoot(const QString& rootPath) {
   }
   ++rank_serial_;
   root_path_ = QDir::cleanPath(QDir(rootPath).absolutePath());
+  const auto key = stateKey(root_path_, include_hidden_);
+  const bool warmingHome = warming_ && job_root_ == homePath() && !job_hidden_;
+  if (job_running_ && !scan_cancel_->load() && (root_path_ != job_root_ || include_hidden_ != job_hidden_) &&
+      !warmingHome) {
+    scan_cancel_->store(true);
+    ++scan_serial_;
+  }
   error_.clear();
-  const auto cached = (include_hidden_ ? hidden_cache_ : visible_cache_).value(root_path_);
+  std::shared_ptr<Index> cached;
+  if (cache_.contains(key)) {
+    const auto& entry = touchCache(key);
+    cached = entry.index;
+    if (entry.incomplete) {
+      error_ = tr("Search incomplete. Some folders could not be read.");
+    }
+  }
   indexed_count_ = cached ? static_cast<int>(cached->size()) : 0;
   const auto selection = ++selection_serial_;
   if (cached && check_root_ && active_) {
@@ -182,7 +229,6 @@ void BrowserPathFinderModel::setRoot(const QString& rootPath) {
   replaceRows({});
   rank_timer_.start(0);
   refreshIfNeeded();
-  emit stateChanged();
 }
 
 void BrowserPathFinderModel::setClock(std::function<qint64()> clock) { clock_ = std::move(clock); }
@@ -207,22 +253,7 @@ void BrowserPathFinderModel::clearUnavailableRoot(const QString& root, bool hidd
     scan_cancel_->store(true);
     ++scan_serial_;
   }
-  (hidden ? hidden_cache_ : visible_cache_).remove(root);
-  (hidden ? complete_hidden_roots_ : complete_visible_roots_).remove(root);
-  freshness_[stateKey(root, hidden)] = {.completed = clock_(), .dirty = false};
-  if (root == homePath() && !hidden) {
-    warming_ = false;
-  }
-  if (rank_cancel_) {
-    rank_cancel_->store(true);
-  }
-  ++rank_serial_;
-  replaceRows({});
-  error_ = tr("Search root is unavailable or unreadable");
-  indexed_count_ = 0;
-  scanning_ = false;
-  refresh_timer_.start(refresh_interval_);
-  emit stateChanged();
+  finishScan(root, scan_serial_, hidden, {}, false);
 }
 
 void BrowserPathFinderModel::setRefreshInterval(int milliseconds) { refresh_interval_ = std::max(1, milliseconds); }
@@ -234,7 +265,11 @@ void BrowserPathFinderModel::warmUp() {
   reloadSearchSettings();
   warmed_ = true;
   warming_ = true;
-  scheduleWork();
+  if (active_) {
+    refreshIfNeeded();
+  } else {
+    scheduleWork();
+  }
 }
 
 void BrowserPathFinderModel::shutdown() {
@@ -247,7 +282,6 @@ void BrowserPathFinderModel::shutdown() {
     scan_cancel_->store(true);
   }
   ++scan_serial_;
-  pending_root_.clear();
   warming_ = false;
   shutdown_timer_.start();
 }
@@ -268,7 +302,7 @@ void BrowserPathFinderModel::invalidatePaths(const QStringList& paths) {
     }
     return false;
   };
-  for (auto it = freshness_.begin(); it != freshness_.end(); ++it) {
+  for (auto it = cache_.begin(); it != cache_.end(); ++it) {
     if (overlaps(it.key().mid(2))) {
       it->dirty = true;
     }
@@ -295,14 +329,25 @@ void BrowserPathFinderModel::refreshIfNeeded() {
     return;
   }
   const auto key = stateKey(root_path_, include_hidden_);
-  const auto state = freshness_.value(key);
-  const qint64 age = clock_() - state.completed;
-  if (state.dirty || age >= refresh_interval_) {
-    scan();
+  const auto state = cache_.constFind(key);
+  const bool running =
+      job_running_ && job_root_ == root_path_ && job_hidden_ == include_hidden_ && !scan_cancel_->load();
+  const auto age = state == cache_.cend()
+                       ? 0
+                       : std::max<qint64>(0, clock_() - (state->incomplete ? state->failed : state->completed));
+  const bool due = state == cache_.cend() || state->dirty || age >= refresh_interval_;
+  scanning_ = running || due;
+  if (due) {
+    refresh_timer_.stop();
+    if (job_running_ && !running && !scan_cancel_->load()) {
+      scan_cancel_->store(true);
+      ++scan_serial_;
+    }
   } else {
-    scanning_ = job_running_ && job_root_ == root_path_ && job_hidden_ == include_hidden_;
     refresh_timer_.start(static_cast<int>(refresh_interval_ - age));
   }
+  scheduleWork();
+  emit stateChanged();
 }
 
 void BrowserPathFinderModel::setIncludeHidden(bool includeHidden) {
@@ -322,7 +367,9 @@ void BrowserPathFinderModel::setQuery(const QString& query) {
     return;
   }
   query_ = query;
-  error_.clear();
+  if (!cache_.value(stateKey(root_path_, include_hidden_)).incomplete) {
+    error_.clear();
+  }
   if (rank_cancel_) {
     rank_cancel_->store(true);
   }
@@ -331,29 +378,13 @@ void BrowserPathFinderModel::setQuery(const QString& query) {
   emit stateChanged();
 }
 
-void BrowserPathFinderModel::scan() {
-  scanning_ = true;
-  if (job_running_ && job_root_ == root_path_ && job_hidden_ == include_hidden_ && !scan_cancel_->load()) {
-    emit stateChanged();
-    return;
-  }
-  pending_root_ = root_path_;
-  pending_hidden_ = include_hidden_;
-  if (job_running_) {
-    scan_cancel_->store(true);
-    ++scan_serial_;
-  }
-  scheduleWork();
-}
-
 void BrowserPathFinderModel::scheduleWork() {
   if (shutting_down_ || job_running_ || invalidation_timer_.isActive()) {
     return;
   }
-  if (!pending_root_.isEmpty()) {
-    const auto root = pending_root_;
-    pending_root_.clear();
-    launchScan(root, pending_hidden_);
+  // Recompute foreground demand on worker completion. Only warmup survives a selection change.
+  if (active_ && scanning_) {
+    launchScan(root_path_, include_hidden_);
   } else if (warming_) {
     launchScan(homePath(), false);
   }
@@ -364,12 +395,11 @@ void BrowserPathFinderModel::launchScan(const QString& root, bool includeHidden)
   job_running_ = true;
   job_root_ = root;
   job_hidden_ = includeHidden;
-  freshness_[stateKey(root, includeHidden)];
   auto cancel = std::make_shared<std::atomic_bool>(false);
   scan_cancel_ = cancel;
   const auto policy = policy_;
   const bool persistent = !cache_path_.isEmpty() && root == homePath() && !includeHidden;
-  const bool load = persistent && !visible_cache_.contains(root);
+  const bool load = persistent && !cache_.value(stateKey(root, false)).complete;
   const auto cachePath = cache_path_;
   pool_.start(QRunnable::create([this, root, serial, includeHidden, cancel, policy, persistent, load, cachePath] {
     runScan(root, serial, includeHidden, cancel, policy, persistent, load, cachePath);
@@ -393,9 +423,10 @@ void BrowserPathFinderModel::loadSnapshot(const QString& root, quint64 serial, c
       if (serial != scan_serial_ || shutting_down_) {
         return;
       }
-      visible_cache_.insert(root, restored);
-      complete_visible_roots_.insert(root);
-      freshness_[stateKey(root, false)].completed = completed;
+      auto& entry = touchCache(stateKey(root, false));
+      entry.index = restored;
+      entry.complete = true;
+      entry.completed = completed;
       if (active_ && root_path_ == root && !include_hidden_) {
         indexed_count_ = static_cast<int>(restored->size());
         emit stateChanged();
@@ -420,15 +451,14 @@ void BrowserPathFinderModel::runScan(const QString& root, quint64 serial, bool i
   const bool available =
       !cancel->load() && scanner_(root, includeHidden, policy, *cancel,
                                   [this, root, serial, includeHidden, index, &store](QVector<PathCandidate> ready) {
-                                    const int count = static_cast<int>(ready.size());
                                     if (store) {
                                       store->append(ready);
                                     }
                                     auto batches = recordsForPaths(std::move(ready));
                                     index->append(sourceName(false), std::move(batches.files));
                                     index->append(sourceName(true), std::move(batches.directories));
-                                    QMetaObject::invokeMethod(this, [this, root, serial, includeHidden, index, count] {
-                                      publishScanBatch(root, serial, includeHidden, index, count);
+                                    QMetaObject::invokeMethod(this, [this, root, serial, includeHidden, index] {
+                                      publishScanBatch(root, serial, includeHidden, index);
                                     });
                                   });
   if (store && available && !cancel->load()) {
@@ -439,26 +469,24 @@ void BrowserPathFinderModel::runScan(const QString& root, quint64 serial, bool i
     if (!cancel->load()) {
       finishScan(root, serial, includeHidden, index, available);
     }
-    if (!shutting_down_) {
-      if (active_ && !invalidation_timer_.isActive()) {
-        refreshIfNeeded();
-      }
+    if (active_ && !invalidation_timer_.isActive()) {
+      refreshIfNeeded();
+    } else {
       scheduleWork();
     }
   });
 }
 
 void BrowserPathFinderModel::publishScanBatch(const QString& root, quint64 serial, bool includeHidden,
-                                              const std::shared_ptr<Index>& index, int count) {
-  Q_UNUSED(count);
+                                              const std::shared_ptr<Index>& index) {
   if (serial != scan_serial_ || shutting_down_) {
     return;
   }
-  auto& cache = includeHidden ? hidden_cache_ : visible_cache_;
-  const auto& complete = includeHidden ? complete_hidden_roots_ : complete_visible_roots_;
-  if (!complete.contains(root)) {
-    cache.insert(root, index);
+  auto& entry = touchCache(stateKey(root, includeHidden));
+  if (entry.complete) {
+    return;
   }
+  entry.index = index;
   if (active_ && root == root_path_ && includeHidden == include_hidden_) {
     indexed_count_ = static_cast<int>(index->size());
     if (!rank_timer_.isActive()) {
@@ -473,24 +501,31 @@ void BrowserPathFinderModel::finishScan(const QString& root, quint64 serial, boo
   if (serial != scan_serial_ || shutting_down_) {
     return;
   }
-  auto& cache = includeHidden ? hidden_cache_ : visible_cache_;
-  auto& complete = includeHidden ? complete_hidden_roots_ : complete_visible_roots_;
+  auto& entry = touchCache(stateKey(root, includeHidden));
+  entry.dirty = false;
+  entry.incomplete = !available;
   if (available) {
-    cache.insert(root, index);
-    complete.insert(root);
-    missing_paths_.remove(stateKey(root, includeHidden));
+    entry.index = index;
+    entry.complete = true;
+    entry.completed = clock_();
+    entry.missing.clear();
   } else {
-    cache.remove(root);
-    complete.remove(root);
+    entry.failed = clock_();
+    if (!entry.complete && index) {
+      entry.index = index;
+    }
   }
-  freshness_[stateKey(root, includeHidden)] = {.completed = clock_(), .dirty = false};
   if (root == homePath() && !includeHidden) {
     warming_ = false;
   }
   if (active_ && root == root_path_ && includeHidden == include_hidden_) {
-    error_ = available ? QString{} : tr("Search root is unavailable or unreadable");
+    error_ = available ? QString{} : tr("Search incomplete. Some folders could not be read.");
     scanning_ = false;
-    indexed_count_ = available ? static_cast<int>(index->size()) : 0;
+    indexed_count_ = entry.index ? static_cast<int>(entry.index->size()) : 0;
+    if (rank_cancel_) {
+      rank_cancel_->store(true);
+    }
+    ++rank_serial_;
     rank_timer_.start(0);
     refresh_timer_.start(refresh_interval_);
     emit stateChanged();
@@ -507,11 +542,12 @@ void BrowserPathFinderModel::rank() {
   auto cancel = std::make_shared<std::atomic_bool>(false);
   rank_cancel_ = cancel;
   const auto serial = ++rank_serial_;
-  const auto index = (include_hidden_ ? hidden_cache_ : visible_cache_).value(root_path_);
+  const auto entry = cache_.value(stateKey(root_path_, include_hidden_));
+  const auto index = entry.index;
   const auto root = root_path_;
   const auto query = query_;
   const bool directoriesOnly = directories_only_;
-  const auto missing = missing_paths_.value(stateKey(root_path_, include_hidden_));
+  const auto missing = entry.missing;
   if (!index || query.trimmed().isEmpty()) {
     replaceRows({});
     return;
@@ -538,14 +574,14 @@ void BrowserPathFinderModel::rank() {
 
 QVector<BrowserPathFinderModel::Row> BrowserPathFinderModel::rowsForHits(const QVector<HolonightSearch::Result>& hits,
                                                                          const QString& root, bool directoriesOnly,
-                                                                         const QSet<QString>& missing, int limit) {
+                                                                         const QSet<QByteArray>& missing, int limit) {
   QVector<Row> ranked;
   ranked.reserve(std::min(limit, static_cast<int>(hits.size())));
   const QDir rootDirectory(root);
   for (const auto& hit : hits) {
     const auto native = QByteArray::fromHex(hit.id.toLatin1());
     const auto display = QFile::decodeName(native);
-    if (missing.contains(display)) {
+    if (missing.contains(native)) {
       continue;
     }
     Row row;
@@ -590,7 +626,8 @@ void BrowserPathFinderModel::reloadSearchSettings() {
       }
       ++scan_serial_;
       ++rank_serial_;
-      freshness_.clear();
+      cache_.clear();
+      recency_.clear();
       if (policy_loaded_) {
         const auto path = cache_path_;
         pool_.start(QRunnable::create([path] {
@@ -599,10 +636,6 @@ void BrowserPathFinderModel::reloadSearchSettings() {
           }
         }));
       }
-      visible_cache_.clear();
-      hidden_cache_.clear();
-      complete_visible_roots_.clear();
-      complete_hidden_roots_.clear();
       policy_ = policy;
     }
   }

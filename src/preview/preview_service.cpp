@@ -19,6 +19,7 @@
 #include <mutex>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 // The value type that crosses the worker->UI queued connection. Only PreviewService's own
 // dispatch()/applyResult() (and the free runPreviewJob() worker function below) ever touch one.
@@ -550,6 +551,24 @@ PreviewResult runPreviewJob(const QString& path, const QByteArray& nativePath, q
   }
   return result;
 }
+class OwnedDescriptor {
+ public:
+  explicit OwnedDescriptor(int descriptor) : descriptor_(descriptor) {}
+  OwnedDescriptor(const OwnedDescriptor&) = delete;
+  OwnedDescriptor& operator=(const OwnedDescriptor&) = delete;
+  OwnedDescriptor(OwnedDescriptor&& other) noexcept : descriptor_(std::exchange(other.descriptor_, -1)) {}
+  OwnedDescriptor& operator=(OwnedDescriptor&&) = delete;
+  ~OwnedDescriptor() {
+    if (descriptor_ >= 0) {
+      ::close(descriptor_);
+    }
+  }
+  [[nodiscard]] int get() const { return descriptor_; }
+
+ private:
+  int descriptor_;
+};
+
 // fcntl's required third argument is a POSIX variadic API.
 int duplicateSource(int descriptor) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
@@ -561,11 +580,11 @@ PreviewSessionPool::Job makeRasterJob(PreviewWorkerCache& cache, const QString& 
                                       const std::function<void()>& beforeFull,
                                       const ThumbnailService::StageCallback& stage, const ImageRuntimeOptions& options,
                                       const QString& identity, const PreviewResult& initial,
-                                      const std::shared_ptr<int>& transferred) {
+                                      const std::shared_ptr<OwnedDescriptor>& transferred) {
   return [&cache, path, nativePath, cancel, size, publish, beforeFull, stage, options, identity, initial, transferred](
              HolonightImages::ReusableSession* session, const HolonightImages::GenerationLease& lease) {
     QFile file(path);
-    const int received = duplicateSource(*transferred);
+    const int received = duplicateSource(transferred->get());
     if (received < 0 || !file.open(received, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
       if (received >= 0) {
         ::close(received);
@@ -915,14 +934,11 @@ void PreviewService::startJob() {
         }
         const auto defer = [this, path, nativePath, cancel, size, publish, beforeFull, stage, options](
                                QFile& source, const QString& identity, const PreviewResult& initial) {
-          const int descriptor = duplicateSource(source.handle());
-          if (descriptor < 0) {
+          OwnedDescriptor descriptor(duplicateSource(source.handle()));
+          if (descriptor.get() < 0) {
             return false;
           }
-          const auto transferred = std::shared_ptr<int>(new int(descriptor), [](const int* value) {
-            ::close(*value);
-            delete value;
-          });
+          const auto transferred = std::make_shared<OwnedDescriptor>(std::move(descriptor));
           const auto failure = [publish, initial, cancel](HolonightImages::RuntimeStatus status,
                                                           const QString& diagnostic) mutable {
             if (cancel->load()) {

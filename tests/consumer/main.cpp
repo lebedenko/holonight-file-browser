@@ -15,6 +15,9 @@
 #include <QQuickWindow>
 
 #include <HolonightFileBrowser/quick.h>
+#include <HolonightFileBrowser/selection_session.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 #include <iostream>
 #include <memory>
@@ -31,6 +34,59 @@ bool hasSelectedForeground(QObject* row) {
     }
   }
   return true;
+}
+int checkNativeSelection(QQuickItem* view, HolonightFileBrowser::DirectoryReader& reader, DirectoryProxyModel& sorted,
+                         QEventLoop& loop) {
+  QTemporaryDir collisions;
+  for (const auto byte : {static_cast<char>(0xfe), static_cast<char>(0xff)}) {
+    const auto path = QFile::encodeName(collisions.filePath("file")) + byte;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+    const int descriptor = ::open(path.constData(), O_CREAT | O_EXCL | O_WRONLY, 0600);
+    if (descriptor < 0) {
+      return 14;
+    }
+    ::close(descriptor);
+  }
+  QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+  reader.load(collisions.path());
+  loop.exec();
+  QCoreApplication::processEvents();
+  if (reader.scanning() || sorted.rowCount() != 2) {
+    return 15;
+  }
+  const auto first = sorted.index(0, 0);
+  const auto second = sorted.index(1, 0);
+  const auto display = first.data(DirectoryRoles::PathRole).toString();
+  if (display != second.data(DirectoryRoles::PathRole).toString()) {
+    return 16;
+  }
+  HolonightFileBrowser::SelectionSession session;
+  session.setVisibleEntries({
+      first.data(DirectoryRoles::NativePathRole).toByteArray(),
+      second.data(DirectoryRoles::NativePathRole).toByteArray(),
+  });
+  view->setProperty("selectedPaths", QStringList{display});
+  if (!view->setProperty("selectionSession", QVariant::fromValue(&session))) {
+    return 17;
+  }
+  const auto selected = [view](int index) {
+    view->setProperty("currentIndex", index);
+    auto* item = view->property("currentItem").value<QObject*>();
+    return item && item->property("selected").toBool();
+  };
+  session.pointer(0);
+  if (!selected(0) || selected(1)) {
+    return 18;
+  }
+  session.pointer(1);
+  if (!selected(1) || selected(0)) {
+    return 19;
+  }
+  view->setProperty("selectionSession", QVariant::fromValue<HolonightFileBrowser::SelectionSession*>(nullptr));
+  if (!selected(0) || !selected(1)) {
+    return 20;
+  }
+  return 0;
 }
 }  // namespace
 #endif
@@ -159,7 +215,10 @@ Item {
   if (!current->property("selected").toBool()) {
     return 13;
   }
+  const int result = checkNativeSelection(view, reader, sorted, loop);
   view->setParentItem(nullptr);
-#endif
+  return result;
+#else
   return 0;
+#endif
 }

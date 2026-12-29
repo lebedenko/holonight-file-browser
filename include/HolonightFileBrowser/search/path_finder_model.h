@@ -72,6 +72,7 @@ class BrowserPathFinderModel : public QAbstractListModel {
   // Injectable clock/interval for deterministic freshness tests.
   void setRefreshInterval(int milliseconds);
   void reportMissing(const QString& path);
+  Q_INVOKABLE void reportMissingNative(const QByteArray& path);
  signals:
   void stateChanged();
   void shutdownFinished();
@@ -85,10 +86,20 @@ class BrowserPathFinderModel : public QAbstractListModel {
     QList<int> positions;
   };
   void reloadSearchSettings();
-  void scan();
   void launchScan(const QString& root, bool hidden);
   void scheduleWork();
   void refreshIfNeeded();
+  struct CachedIndex {
+    std::shared_ptr<HolonightSearch::Index> index;
+    QSet<QByteArray> missing;
+    qint64 completed = 0;
+    qint64 failed = 0;
+    bool complete = false;
+    bool dirty = true;
+    bool incomplete = false;
+  };
+  CachedIndex& touchCache(const QString& key);
+  void reportMissingPaths(const QSet<QByteArray>& paths, const QString& display);
   static QString stateKey(const QString& root, bool hidden);
   void checkSelectedRoot(quint64 selection);
   void clearUnavailableRoot(const QString& root, bool hidden, quint64 selection);
@@ -98,11 +109,11 @@ class BrowserPathFinderModel : public QAbstractListModel {
                const SearchExclusionPolicy& policy, bool persistent, bool load, const QString& cachePath);
   void rank();
   void publishScanBatch(const QString& root, quint64 serial, bool includeHidden,
-                        const std::shared_ptr<HolonightSearch::Index>& index, int count);
+                        const std::shared_ptr<HolonightSearch::Index>& index);
   void finishScan(const QString& root, quint64 serial, bool includeHidden,
                   const std::shared_ptr<HolonightSearch::Index>& index, bool available);
   static QVector<Row> rowsForHits(const QVector<HolonightSearch::Result>& hits, const QString& root,
-                                  bool directoriesOnly, const QSet<QString>& missing, int limit);
+                                  bool directoriesOnly, const QSet<QByteArray>& missing, int limit);
   void replaceRows(QVector<Row> rows);
   QString root_path_;
   QString query_;
@@ -118,17 +129,9 @@ class BrowserPathFinderModel : public QAbstractListModel {
   quint64 rank_serial_ = 0;
   std::shared_ptr<std::atomic_bool> scan_cancel_;
   std::shared_ptr<std::atomic_bool> rank_cancel_;
-  QHash<QString, std::shared_ptr<HolonightSearch::Index>> visible_cache_;
-  QHash<QString, std::shared_ptr<HolonightSearch::Index>> hidden_cache_;
-  QSet<QString> complete_visible_roots_;
-  QSet<QString> complete_hidden_roots_;
-  QHash<QString, QSet<QString>> missing_paths_;
+  QHash<QString, CachedIndex> cache_;
+  QList<QString> recency_;
   QVector<Row> rows_;
-  struct Freshness {
-    qint64 completed = 0;
-    bool dirty = true;
-  };
-  QHash<QString, Freshness> freshness_;
   bool check_root_ = false;
   quint64 selection_serial_ = 0;
   bool active_ = false;
@@ -138,8 +141,6 @@ class BrowserPathFinderModel : public QAbstractListModel {
   bool job_running_ = false;
   QString job_root_;
   bool job_hidden_ = false;
-  QString pending_root_;
-  bool pending_hidden_ = false;
   int refresh_interval_ = 300000;
   std::function<qint64()> clock_;
   QThreadPool pool_;

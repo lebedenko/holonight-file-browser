@@ -10,6 +10,19 @@ import Holonight.Controls
 ListView {
     id: root
     property var selectedPaths: []
+    property SelectionSession selectionSession: null
+    Connections {
+        id: selection
+        target: root.selectionSession
+        // Each change invalidates the row bindings, even when the count stays the same.
+        property int revision: 0
+        function onChanged() {
+            ++selection.revision;
+        }
+        function rowSelected(row: int, revision: int): bool {
+            return root.selectionSession.isRowSelected(row);
+        }
+    }
     property string iconProvider: "image://icon/"
     signal cursorRequested(int row)
     signal activationRequested(int row)
@@ -48,7 +61,7 @@ ListView {
         required property string statError
         width: root.width
         currentItemSelects: false
-        highlighted: root.selectedPaths.indexOf(path) >= 0
+        highlighted: root.selectionSession ? selection.rowSelected(index, selection.revision) : root.selectedPaths.indexOf(path) >= 0
         keyboardCursor: ListView.isCurrentItem && root.activeFocus && root.HnInputInteraction.keyboardInput
         title: name
         subtitle: statFailed ? statError : (isDir ? qsTr("Folder") : "")

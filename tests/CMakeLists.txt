@@ -18,7 +18,7 @@ if(BUILD_FILE_BROWSER_QUICK)
 endif()
 
 if(BUILD_FILE_BROWSER_SEARCH)
-  qt_add_executable(browser-search-tests service_main.cpp search_test.cpp fuzzy_matcher_test.cpp)
+  qt_add_executable(browser-search-tests service_main.cpp search_test.cpp path_finder_test.cpp fuzzy_matcher_test.cpp)
   target_link_libraries(browser-search-tests PRIVATE HolonightFileBrowser::Search Qt6::Test GTest::gtest)
   add_test(NAME browser-search COMMAND browser-search-tests)
 endif()

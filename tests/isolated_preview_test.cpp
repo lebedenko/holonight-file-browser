@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QScopeGuard>
 #include <QSemaphore>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -155,6 +156,45 @@ struct PreviewServiceTestAccess {
     service.thumbnail_stage_for_test_ = std::move(callback);
   }
 };
+
+namespace {
+int sourceDescriptors(const QString& path) {
+  int count = 0;
+  const QDir descriptors("/proc/self/fd");
+  for (const auto& name : descriptors.entryList(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot)) {
+    if (QFile::symLinkTarget(descriptors.filePath(name)) == path) {
+      ++count;
+    }
+  }
+  return count;
+}
+}  // namespace
+
+TEST(IsolatedPreview, FailedAndCancelledRasterJobsReleaseDescriptors) {
+  QTemporaryDir directory;
+  const auto path = directory.filePath("image.png");
+  QImage image(16, 16, QImage::Format_RGB32);
+  image.fill(Qt::blue);
+  ASSERT_TRUE(image.save(path));
+  ASSERT_EQ(sourceDescriptors(path), 0);
+  PreviewService service({.directory = directory.filePath("absent")});
+  for (int i = 0; i < 12; ++i) {
+    service.setTarget(path, false, 0, {}, S_IFREG | 0600, false, {}, {});
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !service.busy(); }));
+    EXPECT_EQ(service.previewErrorKind(), PreviewService::PreviewErrorKind::RuntimeUnavailable);
+    EXPECT_EQ(sourceDescriptors(path), 0);
+    service.clear();
+    service.setTarget(path, false, 0, {}, S_IFREG | 0600, false, {}, {});
+    service.clear();
+    ASSERT_TRUE(
+        QTest::qWaitFor([&] { return !PreviewServiceTestAccess::active(service) && sourceDescriptors(path) == 0; }));
+  }
+  QSignalSpy finished(&service, &PreviewService::shutdownFinished);
+  service.setTarget(path, false, 0, {}, S_IFREG | 0600, false, {}, {});
+  service.shutdown();
+  ASSERT_TRUE(QTest::qWaitFor([&] { return finished.count() == 1; }));
+  EXPECT_EQ(sourceDescriptors(path), 0);
+}
 
 TEST(IsolatedPreview, TargetChangeWhileCommittingDropsOldPixelsAndCache) {
   if (QString::fromUtf8(BROWSER_TEST_RUNTIME).isEmpty()) {
@@ -496,9 +536,11 @@ TEST_F(WarmPreview, CancelledAcquisitionDoesNotPopulateMemory) {
   const auto release = qScopeGuard([&] { resume.release(); });
   service.setTarget(path, false, 0, {}, S_IFREG | 0600, false, {}, {});
   ASSERT_TRUE(reached.tryAcquire(1, 5000));
+  EXPECT_GT(sourceDescriptors(path), 0);
   service.clear();
   resume.release();
-  ASSERT_TRUE(QTest::qWaitFor([&] { return !PreviewServiceTestAccess::active(service); }));
+  ASSERT_TRUE(
+      QTest::qWaitFor([&] { return !PreviewServiceTestAccess::active(service) && sourceDescriptors(path) == 0; }));
   EXPECT_FALSE(service.hasImage());
   PreviewServiceTestAccess::stage(service, {});
   hideRuntime();

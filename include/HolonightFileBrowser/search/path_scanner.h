@@ -21,6 +21,7 @@ using PathScanFunction = std::function<bool(const QString&, bool, const SearchEx
 
 // Filesystem traversal for a worker thread. File symlinks are included;
 // symlinked directories are never traversed.
+// False indicates incomplete traversal. Check cancelled separately before publishing results.
 bool scanPaths(const QString& root, bool includeHidden, const SearchExclusionPolicy& policy,
                const std::atomic_bool& cancelled, const PathBatchReady& batchReady);
 
