@@ -5,15 +5,19 @@
   },
   {
     "name": "holonight-system-services",
-    "revision": "e0c1d6e7dc6137752e1b219eb4df6d30b8ab41d3",
+    "revision": "2ecd45a765753b454a7d742ab7c95bc249173c5a",
     "options": [
       "-DBUILD_AUDIO=OFF",
       "-DBUILD_STORAGE=ON"
     ]
   },
   {
+    "name": "holonight-search",
+    "revision": "b394280dd796565aa3949fe59fb67ac6cbad2408"
+  },
+  {
     "name": "holonight-qt",
-    "revision": "17d7622d8901045eb7f6c0d8377b49b27e9ebcc0"
+    "revision": "bebbe5134ca31210919667c7ba3782372f2a9b1f"
   },
   {
     "name": "holonight-images",
@@ -21,10 +25,6 @@
   },
   {
     "name": "holonight-thumbnails",
-    "revision": "9c5be96aac33fc1c35afe5d385d6c2704a9b6147"
-  },
-  {
-    "name": "holonight-search",
-    "revision": "415e9f96eab8c1d41646883770ee7c728c30fef5"
+    "revision": "f14cc8fadf9ee5776ff792b7a5c64cdb54f68641"
   }
 ]
