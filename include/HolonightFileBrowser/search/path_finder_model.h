@@ -64,6 +64,10 @@ class BrowserPathFinderModel : public QAbstractListModel {
   void setConfigurationLoader(std::function<SearchConfiguration()> loader) {
     configuration_loader_ = std::move(loader);
   }
+  void setBoostProvider(std::function<HolonightSearch::Boosts(const QString&)> provider) {
+    boost_provider_ = std::move(provider);
+  }
+  [[nodiscard]] QString publishedQuery() const { return published_query_; }
   void setCachePath(QString path) { cache_path_ = std::move(path); }
   void setResultLimit(int limit) { result_limit_ = std::max(1, limit); }
   void invalidatePaths(const QStringList& paths);
@@ -117,6 +121,8 @@ class BrowserPathFinderModel : public QAbstractListModel {
   void replaceRows(QVector<Row> rows);
   QString root_path_;
   QString query_;
+  QString published_query_;
+  std::function<HolonightSearch::Boosts(const QString&)> boost_provider_;
   QString error_;
   QString config_error_;
   SearchExclusionPolicy policy_;

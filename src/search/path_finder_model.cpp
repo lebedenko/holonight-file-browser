@@ -35,7 +35,8 @@ RecordBatches recordsForPaths(QVector<PathCandidate> ready) {
     });
     fields.append({.name = QStringLiteral("path"), .text = std::move(candidate.relative_path), .weight = 0});
     const auto native = candidate.native_path.isEmpty() ? QFile::encodeName(candidate.path) : candidate.native_path;
-    Record record{.id = QString::fromLatin1(native.toHex()), .fields = std::move(fields), .boost = 0};
+    Record record{
+        .id = QString::fromLatin1(native), .fields = std::move(fields), .boost = 0, .file = !candidate.directory};
     (candidate.directory ? batches.directories : batches.files).append(std::move(record));
   }
   return batches;
@@ -253,6 +254,7 @@ void BrowserPathFinderModel::clearUnavailableRoot(const QString& root, bool hidd
     scan_cancel_->store(true);
     ++scan_serial_;
   }
+  cache_.remove(stateKey(root, hidden));
   finishScan(root, scan_serial_, hidden, {}, false);
 }
 
@@ -553,23 +555,29 @@ void BrowserPathFinderModel::rank() {
     return;
   }
   const int limit = result_limit_;
-  rank_pool_.start(QRunnable::create([this, serial, cancel, index, root, query, directoriesOnly, missing, limit] {
-    const auto hits = index->search(query, {
-                                               .limit = limit + 16,
-                                               .profile = HolonightSearch::Profile::Path,
-                                               .cancelled = cancel.get(),
-                                               .source = sourceName(directoriesOnly),
-                                           });
-    if (cancel->load()) {
-      return;
-    }
-    auto ranked = rowsForHits(hits, root, directoriesOnly, missing, limit);
-    QMetaObject::invokeMethod(this, [this, serial, ranked = std::move(ranked)] {
-      if (serial == rank_serial_) {
-        replaceRows(ranked);
-      }
-    });
-  }));
+  std::shared_ptr<const HolonightSearch::Boosts> boosts;
+  if (boost_provider_) {
+    boosts = std::make_shared<const HolonightSearch::Boosts>(boost_provider_(query));
+  }
+  rank_pool_.start(
+      QRunnable::create([this, serial, cancel, index, root, query, directoriesOnly, missing, limit, boosts] {
+        const auto hits = index->search(query, {
+                                                   .limit = limit + 16,
+                                                   .profile = HolonightSearch::Profile::Path,
+                                                   .cancelled = cancel.get(),
+                                                   .source = sourceName(directoriesOnly),
+                                                   .boosts = boosts,
+                                               });
+        if (cancel->load()) {
+          return;
+        }
+        auto ranked = rowsForHits(hits, root, directoriesOnly, missing, limit);
+        QMetaObject::invokeMethod(this, [this, serial, ranked = std::move(ranked)] {
+          if (serial == rank_serial_) {
+            replaceRows(ranked);
+          }
+        });
+      }));
 }
 
 QVector<BrowserPathFinderModel::Row> BrowserPathFinderModel::rowsForHits(const QVector<HolonightSearch::Result>& hits,
@@ -579,7 +587,7 @@ QVector<BrowserPathFinderModel::Row> BrowserPathFinderModel::rowsForHits(const Q
   ranked.reserve(std::min(limit, static_cast<int>(hits.size())));
   const QDir rootDirectory(root);
   for (const auto& hit : hits) {
-    const auto native = QByteArray::fromHex(hit.id.toLatin1());
+    const auto native = hit.id.toLatin1();
     const auto display = QFile::decodeName(native);
     if (missing.contains(native)) {
       continue;
@@ -608,6 +616,7 @@ QVector<BrowserPathFinderModel::Row> BrowserPathFinderModel::rowsForHits(const Q
 
 void BrowserPathFinderModel::replaceRows(QVector<Row> rows) {
   beginResetModel();
+  published_query_ = query_;
   rows_ = std::move(rows);
   endResetModel();
 }

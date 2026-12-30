@@ -2,7 +2,6 @@
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
-#include <QFileInfo>
 
 #include <HolonightFileBrowser/search/search_exclusion_policy.h>
 #include <algorithm>
@@ -13,7 +12,8 @@ QString xdgRoot(const char* variable, const QString& fallback) {
   return QDir::cleanPath(QDir::isAbsolutePath(value) ? value : QDir::homePath() + fallback);
 }
 bool within(const QString& path, const QString& parent) {
-  return path == parent || path.startsWith(parent == QStringLiteral("/") ? parent : parent + u'/');
+  return path.startsWith(parent) &&
+         (path.size() == parent.size() || parent == QStringLiteral("/") || path.at(parent.size()) == u'/');
 }
 void normalize(QStringList& values) {
   values.removeDuplicates();
@@ -75,13 +75,14 @@ SearchExclusionPolicy SearchExclusionPolicy::compile(const SearchExclusions& set
 bool SearchExclusionPolicy::excludes(const QString& path, bool directory, const QString& root) const {
   for (const QString& excluded : paths_) {
     // The selected root grants access through ancestor exclusions only.
-    if (!within(root, excluded) && within(path, excluded)) {
+    if (within(path, excluded) && !within(root, excluded)) {
       return true;
     }
   }
   if (directory) {
-    const QString name = QFileInfo(path).fileName();
-    return std::ranges::any_of(expressions_, [&](const auto& expression) { return expression.match(name).hasMatch(); });
+    const auto name = QStringView(path).sliced(path.lastIndexOf(u'/') + 1);
+    return std::ranges::any_of(expressions_,
+                               [&](const auto& expression) { return expression.matchView(name).hasMatch(); });
   }
   return false;
 }

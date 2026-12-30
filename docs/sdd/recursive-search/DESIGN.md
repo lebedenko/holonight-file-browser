@@ -36,3 +36,18 @@ A release run with twelve synthetic roots of 50,000 paths each reached about
 After destroying the model the process retained about 112 MiB RSS, including
 allocator storage. The plateau supports keeping four entries. This bounds the
 number of cached indexes. Path count and length still determine their size.
+
+## Shared ranking
+
+The finder passes the file flag only for files. A reversible Latin-1 mapping
+of native bytes halves the text storage previously used by hexadecimal IDs.
+The snapshot format still stores native relative bytes. Each query captures
+an immutable boost map before worker dispatch. A published query travels with
+its rows so that a selection during a refresh uses the displayed query.
+Folder filtering uses the existing membership contract.
+
+A missing selected root invalidates the cached index. A partially failed
+traversal still keeps its last complete index. Snapshot writes group encoded
+records into blocks without changing the version, digest or atomic commit.
+Verify browser search, native-name round trips, cancellation, cache corruption
+and installed Search consumers.

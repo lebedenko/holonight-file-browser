@@ -46,9 +46,9 @@ void BrowserPathIndexStore::append(const QVector<PathCandidate>& batch) {
   if (!valid_) {
     return;
   }
+  QByteArray bytes;
+  QDataStream stream(&bytes, QIODevice::WriteOnly);
   for (const auto& candidate : batch) {
-    QByteArray bytes;
-    QDataStream stream(&bytes, QIODevice::WriteOnly);
     const auto path = candidate.native_relative_path.isEmpty() ? QFile::encodeName(candidate.relative_path)
                                                                : candidate.native_relative_path;
     if (path.isEmpty() || path.size() > maximumPathBytes) {
@@ -58,8 +58,13 @@ void BrowserPathIndexStore::append(const QVector<PathCandidate>& batch) {
     stream << static_cast<quint32>(path.size());
     stream.writeRawData(path.data(), static_cast<int>(path.size()));
     stream << static_cast<quint8>(candidate.directory ? 1 : 0);
-    write(bytes);
+    if (bytes.size() >= 64 * 1024) {
+      write(bytes);
+      stream.device()->seek(0);
+      bytes.resize(0);
+    }
   }
+  write(bytes);
 }
 
 bool BrowserPathIndexStore::commit(qint64 completed, const std::atomic_bool& cancelled) {
